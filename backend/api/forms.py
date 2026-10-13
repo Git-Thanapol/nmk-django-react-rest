@@ -143,6 +143,12 @@ class PurchaseOrderForm(forms.ModelForm):
         self.fields['company'].queryset = Company.objects.filter(is_active=True).only('id', 'name')
         self.fields['discount_amount'].required = False
 
+        # PENDING_REVIEW is set only by PDF import; never offered as a manual choice
+        if self.instance.status != 'PENDING_REVIEW' or not self.instance.pk:
+            self.fields['status'].choices = [
+                c for c in self.fields['status'].choices if c[0] != 'PENDING_REVIEW'
+            ]
+
         # 2. Set default date (Your existing logic)
         if not self.instance.pk:
             from django.utils import timezone

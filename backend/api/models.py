@@ -130,6 +130,7 @@ class PurchaseOrder(models.Model):
     """Purchase order from vendors"""
     STATUS_CHOICES = [
         ('PAID', 'ชำระเงินแล้ว'),
+        ('PENDING_REVIEW', 'รอการตรวจสอบ'),
         ('CANCELLED', 'ยกเลิก'),
     ]
 
@@ -165,8 +166,8 @@ class PurchaseOrder(models.Model):
     cancelled_at = models.DateTimeField(null=True, blank=True)
     cancelled_by = models.ForeignKey('auth.User', null=True, blank=True, on_delete=models.PROTECT, related_name='+')
     cancel_reason = models.CharField(max_length=255, blank=True)
-
-
+    # PDF import: lines read by AI, shown as hints until staff confirm (PENDING_REVIEW)
+    extracted_data = models.JSONField(null=True, blank=True)
 
     class Meta:
         db_table = 'purchase_orders'
@@ -596,7 +597,9 @@ class ImportLog(models.Model):
     
     # We will save the generated Error Excel here
     error_file = models.FileField(upload_to='import_errors/', null=True, blank=True)
-    
+    # Per-file results for multi-file imports: [{file, status, message, po_id}]
+    details = models.JSONField(default=list, blank=True)
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

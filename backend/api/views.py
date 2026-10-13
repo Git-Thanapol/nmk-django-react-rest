@@ -3,6 +3,7 @@ import json
 import os
 
 from django import forms
+from django.forms import inlineformset_factory
 from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import login_required
@@ -54,6 +55,7 @@ from .forms import (
     InvoiceForm,
     InvoiceItemFormSet,
     ProductForm,
+    PurchaseItemForm,
     PurchaseItemFormSet,
     PurchaseOrderForm,
     ReportFilterForm,
@@ -80,7 +82,7 @@ from .utils_reports import (
     generate_stock_report,
     generate_combined_tax_report,
 )
-from .tasks import run_import_background # Import the function from step 2
+from .tasks import run_import_background, run_purchase_pdf_import
 from .utils_llm import chat as llm_chat, help_ask as llm_help_ask, suggest_product_matches, LLMUnavailable
 from .utils_dashboard import (
     resolve_date_range,
@@ -862,12 +864,21 @@ def purchase_order_view(request, pk=None):
             messages.error(request, "Cannot edit a Cancelled order.")
             return redirect('purchase_edit', pk=pk) # Reload page
 
+    # PDF-imported orders awaiting review: AI-read lines prefill the item rows
+    pdf_lines = []
+    if old_status == 'PENDING_REVIEW' and not po_instance.purchase_items.exists():
+        pdf_lines = (po_instance.extracted_data or {}).get('items', [])
+    pdf_hints = [line.get('description', '') for line in pdf_lines]
+
     # 2. Handle POST (Save Data)
     if request.method == 'POST':
         form = PurchaseOrderForm(request.POST, request.FILES, instance=po_instance)
         formset = PurchaseItemFormSet(request.POST, request.FILES, instance=po_instance)
 
-        if form.is_valid() and formset.is_valid():
+        if form.is_valid() and formset.is_valid() and form.cleaned_data.get('status') == 'PENDING_REVIEW':
+            # Pending orders hold no items/stock — they can only be confirmed or cancelled
+            messages.error(request, "รายการนี้รอการตรวจสอบ: เลือกสินค้าให้ครบ แล้วเปลี่ยนสถานะเป็น 'ชำระเงินแล้ว' เพื่อยืนยัน")
+        elif form.is_valid() and formset.is_valid():
             # --- RULE 2: If 'PAID' -> Allow ONLY 'CANCELLED' or Adding Attachments ---
             is_paid = is_editing and po_instance.status == 'PAID'
             new_status = form.cleaned_data.get('status')
@@ -912,6 +923,14 @@ def purchase_order_view(request, pk=None):
                     formset.instance = po
                     formset.save()
 
+                    if old_status == 'PENDING_REVIEW':
+                        saved = po.purchase_items.count()
+                        if saved == 0:
+                            raise Exception("กรุณาเลือกสินค้าอย่างน้อย 1 รายการก่อนยืนยัน")
+                        expected = len(pdf_hints)
+                        if saved < expected:
+                            messages.warning(request, f"ยืนยันแล้ว {saved} จาก {expected} รายการใน PDF — รายการที่ไม่ได้เลือกสินค้าถูกข้าม")
+
                     # B2. Save Attachments (Always process if present)
                     files = request.FILES.getlist('attachments')
                     for f in files:
@@ -945,7 +964,18 @@ def purchase_order_view(request, pk=None):
                             messages.error(request, f"รายการที่ {i+1} - {field}: {error}")
     else:
         form = PurchaseOrderForm(instance=po_instance)
-        formset = PurchaseItemFormSet(instance=po_instance)
+        if pdf_lines:
+            ReviewFormSet = inlineformset_factory(
+                PurchaseOrder, PurchaseItem, form=PurchaseItemForm, extra=len(pdf_lines), can_delete=True
+            )
+            formset = ReviewFormSet(instance=po_instance, initial=[
+                {'quantity': line.get('quantity', 1), 'unit_cost': line.get('unit_price')} for line in pdf_lines
+            ])
+        else:
+            formset = PurchaseItemFormSet(instance=po_instance)
+
+    for item_form, hint in zip(formset.forms, pdf_hints):
+        item_form.pdf_hint = hint
 
     # 3. List View Logic (If viewing list)
     orders = PurchaseOrder.objects.all().order_by('-order_date')
@@ -956,6 +986,8 @@ def purchase_order_view(request, pk=None):
     if request.GET.get('q'):
         q = request.GET.get('q')
         orders = orders.filter(Q(po_number__icontains=q) | Q(vendor__name__icontains=q))
+    if request.GET.get('status') == 'PENDING_REVIEW':
+        orders = orders.filter(status='PENDING_REVIEW')
 
     context = {
         'form': form,
@@ -1191,6 +1223,51 @@ def platform_import_view(request):
         return redirect('platform_import')
 
     return render(request, 'platforms.html', context)
+
+PURCHASE_PDF_MAX_FILES = 100
+
+@login_required
+def purchase_pdf_import_view(request):
+    """Upload many vendor tax-invoice PDFs; AI turns each into a PENDING_REVIEW purchase order."""
+    if request.method == 'POST':
+        files = [f for f in request.FILES.getlist('pdf_files') if f.name.lower().endswith('.pdf')]
+        company_id = request.POST.get('company_id')
+
+        if not files or not company_id:
+            messages.error(request, "กรุณาเลือกบริษัท และไฟล์ PDF อย่างน้อย 1 ไฟล์")
+            return redirect('purchase_pdf_import')
+        if len(files) > PURCHASE_PDF_MAX_FILES:
+            messages.error(request, f"อัพโหลดได้ครั้งละไม่เกิน {PURCHASE_PDF_MAX_FILES} ไฟล์")
+            return redirect('purchase_pdf_import')
+        get_object_or_404(Company, pk=company_id, is_active=True)
+
+        fs = FileSystemStorage()
+        saved = []
+        for f in files:
+            name = fs.save(f"bg_purchase_pdf_{f.name.replace(' ', '_')}", f)
+            saved.append((fs.path(name), f.name))
+
+        log = ImportLog.objects.create(
+            user=request.user, platform='purchase_pdf',
+            filename=f"{len(files)} ไฟล์ PDF", status='PENDING',
+        )
+        thread = threading.Thread(
+            target=run_purchase_pdf_import,
+            args=(log.id, saved, company_id, request.user.id),
+        )
+        thread.daemon = True
+        thread.start()
+
+        messages.info(request, f"กำลังอ่าน PDF {len(files)} ไฟล์ในเบื้องหลัง (ประมาณ 10 วินาที/ไฟล์) — ดูผลในตารางด้านล่าง")
+        return redirect('purchase_pdf_import')
+
+    context = {
+        'companies': Company.objects.filter(is_active=True),
+        'import_history': ImportLog.objects.filter(platform='purchase_pdf').order_by('-created_at')[:20],
+        'pending_count': PurchaseOrder.objects.filter(status='PENDING_REVIEW').count(),
+        'max_files': PURCHASE_PDF_MAX_FILES,
+    }
+    return render(request, 'purchase_pdf_import.html', context)
 
 @login_required
 def product_mapping_view(request):

@@ -94,3 +94,52 @@ def run_import_background(log_id, file_path, company_id, user_id, platform):
         import os
         if os.path.exists(file_path):
             os.remove(file_path)
+
+def run_purchase_pdf_import(log_id, files, company_id, user_id):
+    """
+    Read each uploaded purchase PDF with AI and create PENDING_REVIEW orders.
+    files: [(temp_path, original_name), ...]. Results go to ImportLog.details.
+    """
+    import os
+    from django.contrib.auth.models import User
+    from django.core.files import File
+    from .utils_purchase_pdf import process_pdf
+
+    log = ImportLog.objects.get(id=log_id)
+    log.status = 'PROCESSING'
+    log.total_records = len(files)
+    log.save()
+
+    try:
+        company = Company.objects.get(id=company_id)
+        user = User.objects.get(id=user_id)
+        for path, name in files:
+            try:
+                with open(path, 'rb') as fh:
+                    pdf_bytes = fh.read()
+                    fh.seek(0)
+                    entry = process_pdf(company, user, pdf_bytes, File(fh, name=name))
+            except Exception as e:
+                entry = {'status': 'FAILED', 'message': f'เกิดข้อผิดพลาด: {e}'}
+            finally:
+                if os.path.exists(path):
+                    os.remove(path)
+
+            entry['file'] = name
+            log.details = log.details + [entry]
+            if entry['status'] == 'CREATED':
+                log.success_count += 1
+            else:
+                log.failed_count += 1
+            log.save()
+
+        log.status = 'COMPLETED_WITH_ERRORS' if log.failed_count else 'COMPLETED'
+    except Exception as e:
+        log.status = 'FAILED'
+        log.details = log.details + [{'file': '-', 'status': 'FAILED', 'message': str(e)}]
+        print(f"Purchase PDF import failed: {e}")
+    finally:
+        log.save()
+        for path, _ in files:
+            if os.path.exists(path):
+                os.remove(path)

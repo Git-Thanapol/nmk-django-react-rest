@@ -18,7 +18,22 @@
                 <i class="bi bi-cart-plus me-2"></i>สร้างคำสั่งซื้อใหม่
                 {% endif %}
             </h5>
+            {% if not is_editing %}
+            <a href="{% url 'purchase_pdf_import' %}" class="btn btn-sm btn-outline-info float-end" style="margin-top:-1.6rem">
+                <i class="bi bi-file-earmark-pdf me-1"></i>นำเข้า PDF
+            </a>
+            {% endif %}
         </div>
+        {% if is_editing and editing_po.status == 'PENDING_REVIEW' %}
+        <div class="alert alert-warning m-3 mb-0">
+            <i class="bi bi-hourglass-split me-1"></i>
+            <strong>รอการตรวจสอบ</strong> — ข้อมูลนี้ AI อ่านจาก PDF (ดูไฟล์แนบ) กรุณาตรวจผู้ขาย วันที่ ยอดเงิน
+            และเลือกสินค้าให้ตรงกับชื่อใน PDF ทุกแถว (ลบแถวที่ไม่ต้องการ) แล้วเปลี่ยนสถานะเป็น <strong>ชำระเงินแล้ว</strong> และกดอัพเดท
+            {% if editing_po.purchase_items.count == 0 %}
+            <div class="small mt-1">ยอดจาก PDF: รวม {{ editing_po.subtotal }} · ส่วนลด {{ editing_po.discount_amount }} · VAT {{ editing_po.tax_amount }} · สุทธิ {{ editing_po.total_amount }}</div>
+            {% endif %}
+        </div>
+        {% endif %}
 
 
 
@@ -124,7 +139,12 @@
                                 <tr class="item-row">
                                     {% for hidden in item_form.hidden_fields %}{{ hidden }}{% endfor %}
 
-                                    <td>{{ item_form.product }}</td>
+                                    <td>
+                                        {{ item_form.product }}
+                                        {% if item_form.pdf_hint %}
+                                        <small class="text-warning d-block mt-1"><i class="bi bi-file-earmark-pdf me-1"></i>PDF: {{ item_form.pdf_hint }}</small>
+                                        {% endif %}
+                                    </td>
                                     <td>{{ item_form.quantity }}</td>
                                     <td>{{ item_form.unit_cost }}</td>
                                     <td class="text-end">
@@ -269,8 +289,9 @@
                         <select class="form-select form-select-sm bg-dark border-secondary text-light col-filter"
                             data-col="3">
                             <option value="">ทั้งหมด</option>
-                            <option value="PAID">ชำระแล้ว</option>
-                            <option value="CANCELLED">ยกเลิก</option>
+                            <option value="ชำระแล้ว">ชำระแล้ว</option>
+                            <option value="รอการตรวจสอบ">รอการตรวจสอบ</option>
+                            <option value="ยกเลิก">ยกเลิก</option>
                         </select>
                     </th>
                     <th class="p-2 text-end">
@@ -298,6 +319,8 @@
                     <td>
                         {% if order.status == 'PAID' %}
                             <span class="badge bg-success bg-opacity-25 text-success border border-success border-opacity-50">ชำระแล้ว</span>
+                        {% elif order.status == 'PENDING_REVIEW' %}
+                            <span class="badge bg-warning bg-opacity-25 text-warning border border-warning border-opacity-50">รอการตรวจสอบ</span>
                         {% elif order.status == 'CANCELLED' %}
                             <span class="badge bg-danger bg-opacity-25 text-danger border border-danger border-opacity-50">ยกเลิก</span>
                         {% else %}

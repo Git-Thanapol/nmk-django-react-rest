@@ -18,6 +18,7 @@ urlpatterns = [
     # --- Purchases ---
     path('purchases/', views.purchase_order_view, name='purchase_list'),
     path('purchases/edit/<int:pk>/', views.purchase_order_view, name='purchase_edit'),
+    path('purchases/import-pdf/', views.purchase_pdf_import_view, name='purchase_pdf_import'),
     path('api/purchases/check-duplicate/', views.check_duplicate_po_fields, name='api_check_duplicate_po'),
 
     # --- Invoices ---
