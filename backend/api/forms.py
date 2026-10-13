@@ -114,7 +114,7 @@ class PurchaseOrderForm(forms.ModelForm):
     class Meta:
         model = PurchaseOrder
         fields = ['po_number', 'vendor', 'order_date', 'purchase_type', 'company', 
-                  'expected_delivery_date', 'tax_include', 'tax_percent', 'notes', 
+                  'expected_delivery_date', 'tax_include', 'tax_percent', 'discount_amount', 'notes',
                   'status', 'tax_sender_date', 'tax_sequence_number']
         widgets = {
             'po_number': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'ระบุรหัสคำสั่งซื้อ เช่น PO-2024-XXXX'}),
@@ -123,6 +123,7 @@ class PurchaseOrderForm(forms.ModelForm):
             'status': forms.Select(attrs={'class': 'form-select'}),
             'tax_include': forms.CheckboxInput(attrs={'class': 'form-check-input', 'id': 'id_tax_include'}),
             'tax_percent': forms.NumberInput(attrs={'class': 'form-control', 'id': 'id_tax_percent', 'step': '0.01'}),
+            'discount_amount': forms.NumberInput(attrs={'class': 'form-control form-control-sm text-end', 'id': 'id_discount_amount', 'step': '0.01', 'min': '0'}),
             'notes': forms.Textarea(attrs={'class': 'form-control', 'rows': 2}),
             'tax_sequence_number': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'ระบุเลขที่ลำดับภาษี'}),
             'company': forms.Select(attrs={'class': 'form-select'}),
@@ -140,11 +141,18 @@ class PurchaseOrderForm(forms.ModelForm):
         # This overrides the default "All Companies" list
         self.fields['vendor'].queryset = Vendor.objects.filter(is_active=True)
         self.fields['company'].queryset = Company.objects.filter(is_active=True).only('id', 'name')
+        self.fields['discount_amount'].required = False
 
         # 2. Set default date (Your existing logic)
         if not self.instance.pk:
             from django.utils import timezone
             self.fields['order_date'].initial = timezone.now().date()
+
+    def clean_discount_amount(self):
+        discount = self.cleaned_data.get('discount_amount') or 0
+        if discount < 0:
+            raise forms.ValidationError('ส่วนลดต้องไม่ติดลบ')
+        return discount
 
 class PurchaseItemForm(forms.ModelForm):
     class Meta:

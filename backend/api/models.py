@@ -137,8 +137,9 @@ class PurchaseOrder(models.Model):
         ('Credit', 'เครดิต'),
         ('Cash', 'เงินสด'),
         ('Check', 'เงินเช็ค'),
+        ('Transfer', 'โอน'),
     ]
-    
+
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='purchase_orders')
     po_number = models.CharField(max_length=100)
     vendor = models.ForeignKey(Vendor, on_delete=models.PROTECT, related_name='purchase_orders')
@@ -180,20 +181,26 @@ class PurchaseOrder(models.Model):
         from .models import PurchaseItem
         items = PurchaseItem.objects.filter(purchase_order=self)
         self.subtotal = sum((item.total_price for item in items), Decimal('0'))
-        
+
         # Helper to convert to Decimal for math safety
         t_percent = Decimal(str(self.tax_percent))
         divisor = Decimal('1') + (t_percent / Decimal('100'))
+        after_discount = self.subtotal - Decimal(str(self.discount_amount or 0))
 
         if self.tax_include:
-            # Reverse Calc: Tax = Subtotal - (Subtotal / 1.07)
-            self.tax_amount = self.subtotal - (self.subtotal / divisor)
+            # Reverse Calc: NET = after discount, Tax = NET - (NET / 1.07)
+            self.total_amount = after_discount
+            self.tax_amount = (after_discount - after_discount / divisor).quantize(Decimal('0.01'))
         else:
-            # Forward Calc
-            self.tax_amount = self.subtotal * (t_percent / Decimal('100'))
-        
-        self.total_amount = self.subtotal + self.tax_amount
+            # Forward Calc: PRE-VAT = after discount, NET = PRE-VAT + Tax
+            self.tax_amount = (after_discount * t_percent / Decimal('100')).quantize(Decimal('0.01'))
+            self.total_amount = after_discount + self.tax_amount
         self.save()
+
+    @property
+    def pre_vat_amount(self):
+        """จำนวนเงินก่อนภาษี / PRE-VAT Amount"""
+        return self.total_amount - self.tax_amount
     
     def get_item_count(self):
         """Get item count without using reverse relation in property"""
