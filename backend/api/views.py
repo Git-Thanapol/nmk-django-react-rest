@@ -1343,8 +1343,14 @@ def purchase_credit_note_create_view(request):
                         # .update() bypasses PurchaseItem.save(), which recalculates the PO
                         PurchaseItem.objects.filter(pk=item.pk).update(remaining_quantity=F('remaining_quantity') - qty)
                     cn.calculate_totals()
-                    messages.success(request, f"สร้างใบลดหนี้ {cn.credit_note_number} เรียบร้อย — ตัดสต็อกแล้ว")
-                    return redirect('purchase_credit_note_detail', pk=cn.pk)
+                    credited = sum(c.total_amount for c in po.credit_notes.filter(status='ISSUED'))
+                    if credited > po.total_amount:
+                        transaction.set_rollback(True)
+                        messages.error(request, f"ยอดลดหนี้รวม {credited:,.2f} เกินยอดใบกำกับเดิม {po.total_amount:,.2f} "
+                                                f"(ใบนี้มีส่วนลด/ลดหนี้ไปแล้ว) กรุณาปรับราคาต่อหน่วย")
+                    else:
+                        messages.success(request, f"สร้างใบลดหนี้ {cn.credit_note_number} เรียบร้อย — ตัดสต็อกแล้ว")
+                        return redirect('purchase_credit_note_detail', pk=cn.pk)
         for field, errs in form.errors.items():
             for e in errs:
                 messages.error(request, f"{form.fields[field].label if field in form.fields else field}: {e}")

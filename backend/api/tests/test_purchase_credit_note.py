@@ -50,6 +50,16 @@ class TestCreate:
         auth_client.post('/purchases/credit-notes/new/', _post(batch, 2))
         assert not PurchaseCreditNote.objects.exists()
 
+    def test_credit_cannot_exceed_bill_total(self, auth_client, batch):
+        po = batch.purchase_order
+        po.discount_amount = Decimal('10000')  # bill 10,700 - 10,000 = 700
+        po.save()
+        po.calculate_totals()
+        auth_client.post('/purchases/credit-notes/new/', _post(batch, 1))
+        assert not PurchaseCreditNote.objects.exists()
+        batch.refresh_from_db()
+        assert batch.remaining_quantity == 10
+
     def test_duplicate_number_rejected(self, auth_client, batch):
         auth_client.post('/purchases/credit-notes/new/', _post(batch, 1))
         auth_client.post('/purchases/credit-notes/new/', _post(batch, 1))
