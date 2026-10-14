@@ -5,7 +5,7 @@ from datetime import datetime, date
 from django.db.models import Sum, Q, F
 from django.db.models.functions import Coalesce
 from decimal import Decimal
-from .models import Product, PurchaseItem, InvoiceItem, PurchaseOrder, Invoice 
+from .models import Product, PurchaseItem, InvoiceItem, PurchaseOrder, Invoice, PurchaseCreditNoteItem
 
 def get_thai_datetime():
     """Returns current datetime in Thai format: 29/03/2569 18:46:00"""
@@ -22,7 +22,26 @@ def get_thai_month_year(date_obj):
     ]
     return f"{thai_months[date_obj.month]} ปี พ.ศ. {date_obj.year + 543}"
 
-def generate_purchase_tax_report(queryset, company, start_date, end_date, report_basis='create_date'):
+def _purchase_tax_rows(queryset, credit_notes, report_basis):
+    """Purchase orders plus credit notes (negative), in date order for the chosen basis."""
+    rows = []
+    for po in queryset:
+        rows.append({
+            'sort': po.order_date if report_basis == 'create_date' else po.tax_sender_date,
+            'date': po.order_date, 'doc_no': po.po_number, 'vendor': po.vendor,
+            'value': po.subtotal, 'vat': po.tax_amount,
+        })
+    for cn in credit_notes or []:
+        rows.append({
+            'sort': cn.issue_date if report_basis == 'create_date' else cn.tax_sender_date,
+            'date': cn.issue_date, 'doc_no': f"{cn.credit_note_number} (ลดหนี้)",
+            'vendor': cn.purchase_order.vendor,
+            'value': -cn.pre_vat_amount, 'vat': -cn.tax_amount,
+        })
+    rows.sort(key=lambda r: r['sort'] or date.min)  # stable: keeps PO queryset order
+    return rows
+
+def generate_purchase_tax_report(queryset, company, start_date, end_date, report_basis='create_date', credit_notes=None):
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Purchase Tax Report"
@@ -73,18 +92,18 @@ def generate_purchase_tax_report(queryset, company, start_date, end_date, report
     total_value = 0
     total_vat = 0
 
-    for po in queryset:
-        po_date = po.order_date 
+    for row in _purchase_tax_rows(queryset, credit_notes, report_basis):
+        po_date = row['date']
         thai_date = f"{po_date.day:02d}/{po_date.month:02d}/{po_date.year+543}"
-        vendor_name = po.vendor.name if po.vendor else "Unknown"
-        vendor_tax = getattr(po.vendor, 'tax_id', '') 
-        val = po.subtotal
-        vat = po.tax_amount
+        vendor_name = row['vendor'].name if row['vendor'] else "Unknown"
+        vendor_tax = getattr(row['vendor'], 'tax_id', '')
+        val = row['value']
+        vat = row['vat']
         total_value += val
         total_vat += vat
 
         data = [
-            (seq, 'center'), (thai_date, 'center'), (po.po_number, 'left'), 
+            (seq, 'center'), (thai_date, 'center'), (row['doc_no'], 'left'), 
             (vendor_name, 'left'), (vendor_tax, 'center'), ('X', 'center'), ('', 'center'),
             (val, 'number'), (vat, 'number'),
         ]
@@ -310,6 +329,13 @@ def generate_stock_report(company, start_date, end_date):
         'product__id', 'product__sku', 'product__name',
         'purchase_order__order_date', 'purchase_order__po_number', 'quantity', 'unit_cost', 'total_price'
     )
+    cn_filter = Q(credit_note__status='ISSUED')
+    if company:
+        cn_filter &= Q(credit_note__company=company)
+    returns = PurchaseCreditNoteItem.objects.filter(cn_filter).values(
+        'product__id', 'product__sku', 'product__name',
+        'credit_note__issue_date', 'credit_note__credit_note_number', 'quantity', 'purchase_item__unit_cost'
+    )
     sales = InvoiceItem.objects.filter(sal_filter).select_related('invoice', 'product').values(
         'product__id', 'product__sku', 'product__name', 'sku', 'item_name',
         'invoice__invoice_date', 'invoice__invoice_number', 'quantity'
@@ -322,6 +348,13 @@ def generate_stock_report(company, start_date, end_date):
         if key not in data_by_sku: data_by_sku[key] = {'sku': sku, 'name': name, 'tx': []}
         data_by_sku[key]['tx'].append({'date': p['purchase_order__order_date'] or date.min, 'type': 'PUR', 'ref': p['purchase_order__po_number'], 'qty': Decimal(str(p['quantity'] or 0)), 'cost': Decimal(str(p['unit_cost'] or 0)), 'amount': Decimal(str(p['total_price'] or 0))})
 
+    for r in returns:
+        key = (r['product__id'], r['product__sku'])
+        if key not in data_by_sku: data_by_sku[key] = {'sku': r['product__sku'], 'name': r['product__name'], 'tx': []}
+        qty, cost = Decimal(str(r['quantity'])), Decimal(str(r['purchase_item__unit_cost'] or 0))
+        # Shown in the receive column as a negative receipt (T/C = CN)
+        data_by_sku[key]['tx'].append({'date': r['credit_note__issue_date'], 'type': 'CN', 'ref': r['credit_note__credit_note_number'], 'qty': -qty, 'cost': cost, 'amount': -qty * cost})
+
     for s in sales:
         p_id, sku, name = s['product__id'] or "UNMAPPED", s['product__sku'] or s['sku'] or "UNMAPPED", s['product__name'] or s['item_name'] or "Unknown Item"
         key = (p_id, sku)
@@ -333,14 +366,14 @@ def generate_stock_report(company, start_date, end_date):
     for key in sorted_keys:
         group = data_by_sku[key]
         all_tx = group['tx']
-        all_tx.sort(key=lambda x: (x['date'], 0 if x['type'] == 'PUR' else 1))
+        all_tx.sort(key=lambda x: (x['date'], {'PUR': 0, 'CN': 1}.get(x['type'], 2)))
 
         running_qty, running_amount, running_avg_cost = Decimal('0'), Decimal('0'), Decimal('0')
         bf_qty, bf_amount, bf_avg_cost = Decimal('0'), Decimal('0'), Decimal('0')
         tx_in_range = []
         
         for tx in all_tx:
-            if tx['type'] == 'PUR':
+            if tx['type'] in ('PUR', 'CN'):
                 running_qty += tx['qty']; running_amount += tx['amount']
                 if running_qty > 0: running_avg_cost = running_amount / running_qty
             else:
@@ -374,7 +407,7 @@ def generate_stock_report(company, start_date, end_date):
             ws.cell(row=current_row, column=1, value=f"{tx['date'].day}/{tx['date'].month}/{tx['date'].year+543}").alignment = align_left
             ws.cell(row=current_row, column=2, value=tx['type']).alignment = align_center
             ws.cell(row=current_row, column=3, value=tx['ref']).alignment = align_left
-            if tx['type'] == 'PUR':
+            if tx['type'] in ('PUR', 'CN'):
                 ws.cell(row=current_row, column=4, value=tx['qty']).number_format = '#,##0'
                 ws.cell(row=current_row, column=5, value=tx['cost']).number_format = '#,##0.0000'
                 ws.cell(row=current_row, column=6, value=tx['amount']).number_format = '#,##0.00'
@@ -409,7 +442,7 @@ def generate_stock_report(company, start_date, end_date):
     wb.save(response)
     return response
 
-def generate_combined_tax_report(po_qs, inv_qs, company_name, start_date, end_date, report_basis='create_date'):
+def generate_combined_tax_report(po_qs, inv_qs, company_name, start_date, end_date, report_basis='create_date', credit_notes=None):
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Combined VAT Report"
@@ -438,6 +471,8 @@ def generate_combined_tax_report(po_qs, inv_qs, company_name, start_date, end_da
     combined_data = []
     for po in po_qs:
         combined_data.append({'sort_date': po.order_date if report_basis == 'create_date' else po.tax_sender_date, 'priority': 1, 'doc_no': po.po_number, 'type': 'ซื้อ (Buy)', 'name': po.vendor.name if po.vendor else '-', 'tax_id': getattr(po.vendor, 'tax_id', '-'), 'buy_base': po.subtotal, 'buy_vat': po.tax_amount, 'sell_base': 0, 'sell_vat': 0})
+    for cn in credit_notes or []:
+        combined_data.append({'sort_date': cn.issue_date if report_basis == 'create_date' else cn.tax_sender_date, 'priority': 1, 'doc_no': cn.credit_note_number, 'type': 'ลดหนี้ซื้อ', 'name': cn.purchase_order.vendor.name, 'tax_id': cn.purchase_order.vendor.tax_id or '-', 'buy_base': -cn.pre_vat_amount, 'buy_vat': -cn.tax_amount, 'sell_base': 0, 'sell_vat': 0})
     for inv in inv_qs:
         combined_data.append({'sort_date': inv.invoice_date if report_basis == 'create_date' else inv.tax_sender_date, 'priority': 2, 'doc_no': inv.invoice_number, 'type': 'ขาย (Sell)', 'name': inv.recipient_name if inv.recipient_name else (inv.vendor.name if inv.vendor else "เงินสด"), 'tax_id': inv.vendor.tax_id if (inv.vendor and hasattr(inv.vendor, 'tax_id')) else "", 'buy_base': 0, 'buy_vat': 0, 'sell_base': inv.subtotal, 'sell_vat': inv.tax_amount})
     combined_data.sort(key=lambda x: (x['sort_date'], x['priority'], x['doc_no']))

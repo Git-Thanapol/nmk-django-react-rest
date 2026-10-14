@@ -1,0 +1,64 @@
+{% extends 'base.html' %}
+{% load humanize %}
+
+{% block title %}Purchase Credit Notes{% endblock %}
+{% block page_title %}ใบลดหนี้ซื้อ{% endblock %}
+
+{% block content %}
+<div class="container-fluid p-0">
+    <div class="card rounded-xl shadow-sm">
+        <div class="card-header bg-transparent border-secondary py-3 d-flex justify-content-between align-items-center">
+            <h5 class="mb-0 text-white"><i class="bi bi-arrow-return-left me-2"></i>ใบลดหนี้ซื้อ (คืนสินค้าให้ผู้ขาย)</h5>
+            <div>
+                {% if request.GET.show_cancelled == '1' %}
+                <a href="{% url 'purchase_credit_note_list' %}" class="btn btn-sm btn-ghost text-secondary">ซ่อนที่ยกเลิก</a>
+                {% else %}
+                <a href="?show_cancelled=1" class="btn btn-sm btn-ghost text-secondary">แสดงที่ยกเลิก</a>
+                {% endif %}
+                <a href="{% url 'purchase_credit_note_create' %}" class="btn btn-sm btn-brand">
+                    <i class="bi bi-plus-lg me-1"></i>สร้างใบลดหนี้
+                </a>
+            </div>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-darkish table-hover align-middle mb-0">
+                <thead>
+                    <tr class="text-secondary small text-uppercase bg-light bg-opacity-10">
+                        <th class="ps-4">วันที่</th>
+                        <th>เลขที่ใบลดหนี้</th>
+                        <th>อ้างอิงใบกำกับ</th>
+                        <th>ผู้ขาย</th>
+                        <th>สถานะ</th>
+                        <th class="text-end">ยอดลดหนี้</th>
+                        <th class="text-end pe-4"></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for cn in notes %}
+                    <tr>
+                        <td class="ps-4 text-secondary">{{ cn.issue_date|date:"d/m/Y" }}</td>
+                        <td class="font-monospace text-white">{{ cn.credit_note_number }}</td>
+                        <td class="font-monospace">{{ cn.purchase_order.vendor_invoice_number|default:cn.purchase_order.po_number }}</td>
+                        <td>{{ cn.purchase_order.vendor.name }}</td>
+                        <td>
+                            {% if cn.status == 'ISSUED' %}
+                            <span class="badge bg-success bg-opacity-25 text-success border border-success border-opacity-50">ออกแล้ว</span>
+                            {% else %}
+                            <span class="badge bg-danger bg-opacity-25 text-danger border border-danger border-opacity-50">ยกเลิก</span>
+                            {% endif %}
+                        </td>
+                        <td class="text-end font-monospace text-danger">-{{ cn.total_amount|floatformat:2|intcomma }}</td>
+                        <td class="text-end pe-4">
+                            <a href="{% url 'purchase_credit_note_pdf' cn.pk %}" class="btn btn-sm btn-ghost text-secondary" title="ดาวน์โหลด PDF"><i class="bi bi-file-earmark-pdf"></i></a>
+                            <a href="{% url 'purchase_credit_note_detail' cn.pk %}" class="btn btn-sm btn-ghost text-secondary" title="ดูรายละเอียด"><i class="bi bi-eye"></i></a>
+                        </td>
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="7" class="text-center py-5 text-muted">ยังไม่มีใบลดหนี้</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}

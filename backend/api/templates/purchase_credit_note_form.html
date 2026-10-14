@@ -1,0 +1,159 @@
+{% extends 'base.html' %}
+{% load humanize %}
+
+{% block title %}New Credit Note{% endblock %}
+{% block page_title %}สร้างใบลดหนี้ซื้อ{% endblock %}
+
+{% block content %}
+<div class="container-fluid p-0">
+
+    <!-- Step 1: pick the tax invoice being credited -->
+    <div class="card rounded-xl mb-4 shadow-sm">
+        <div class="card-header bg-transparent border-secondary py-3">
+            <h5 class="mb-0 text-white"><i class="bi bi-1-circle me-2"></i>เลือกใบกำกับภาษีซื้อที่ต้องการลดหนี้</h5>
+        </div>
+        <div class="card-body">
+            <form method="GET" class="row g-2 align-items-end">
+                <div class="col-md-3">
+                    <label class="form-label text-secondary small">ค้นหา</label>
+                    <input type="text" id="poSearch" class="form-control" placeholder="เลขที่ใบกำกับ / ผู้ขาย">
+                </div>
+                <div class="col-md-7">
+                    <label class="form-label text-secondary small">ใบกำกับภาษี (เฉพาะสถานะชำระเงินแล้ว)</label>
+                    <select name="po" id="poSelect" class="form-select" required onchange="this.form.submit()">
+                        <option value="">— เลือกใบกำกับภาษี —</option>
+                        {% for o in purchase_orders %}
+                        <option value="{{ o.pk }}" {% if po and po.pk == o.pk %}selected{% endif %}>
+                            {{ o.order_date|date:"d/m/Y" }} · {{ o.vendor_invoice_number|default:"-" }} · {{ o.po_number }} · {{ o.vendor.name }} · {{ o.total_amount|floatformat:2|intcomma }}
+                        </option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="col-md-2">
+                    <button type="submit" class="btn btn-outline-info w-100">เลือก</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    {% if po %}
+    <!-- Step 2: credit note details and returned items -->
+    <form method="POST">
+        {% csrf_token %}
+        <input type="hidden" name="purchase_order" value="{{ po.pk }}">
+
+        <div class="card rounded-xl mb-4 shadow-sm">
+            <div class="card-header bg-transparent border-secondary py-3">
+                <h5 class="mb-0 text-white"><i class="bi bi-2-circle me-2"></i>ข้อมูลใบลดหนี้</h5>
+            </div>
+            <div class="card-body">
+                <div class="row g-3 mb-3 small">
+                    <div class="col-md-3"><span class="text-secondary">บริษัท:</span> {{ po.company.name }}</div>
+                    <div class="col-md-3"><span class="text-secondary">ผู้ขาย:</span> {{ po.vendor.name }}</div>
+                    <div class="col-md-3"><span class="text-secondary">ใบกำกับเดิม:</span> {{ po.vendor_invoice_number|default:po.po_number }} ({{ po.order_date|date:"d/m/Y" }})</div>
+                    <div class="col-md-3"><span class="text-secondary">ราคา:</span> {% if po.tax_include %}รวม VAT{% else %}ไม่รวม VAT{% endif %} {{ po.tax_percent|floatformat:0 }}%</div>
+                </div>
+                <div class="row g-3">
+                    <div class="col-md-3">
+                        <label class="form-label text-secondary small">เลขที่ใบลดหนี้*</label>
+                        {{ form.credit_note_number }}
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label text-secondary small">วันที่ใบลดหนี้*</label>
+                        {{ form.issue_date }}
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label text-secondary small">เหตุผลการลดหนี้*</label>
+                        {{ form.reason }}
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label text-secondary small">เลขที่ลำดับภาษี</label>
+                        {{ form.tax_sequence_number }}
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label text-secondary small">วันที่กำหนดส่งภาษี</label>
+                        {{ form.tax_sender_date }}
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label text-secondary small">หมายเหตุ</label>
+                        {{ form.notes }}
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="card rounded-xl mb-4 shadow-sm">
+            <div class="card-header bg-transparent border-secondary py-3">
+                <h5 class="mb-0 text-white"><i class="bi bi-3-circle me-2"></i>สินค้าที่คืน</h5>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-darkish align-middle mb-0">
+                    <thead>
+                        <tr class="text-secondary small">
+                            <th class="ps-4">สินค้า</th>
+                            <th class="text-end">ซื้อ</th>
+                            <th class="text-end">ลดหนี้แล้ว</th>
+                            <th class="text-end">คืนได้</th>
+                            <th style="width:130px">จำนวนที่คืน</th>
+                            <th style="width:160px">ราคา/หน่วย</th>
+                            <th class="text-end pe-4">จำนวนเงิน</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for item in po_items %}
+                        <tr class="cn-row">
+                            <td class="ps-4">{{ item.product.sku }} - {{ item.product.name }}</td>
+                            <td class="text-end">{{ item.quantity }}</td>
+                            <td class="text-end">{{ item.credited_qty }}</td>
+                            <td class="text-end">{{ item.remaining_quantity }}</td>
+                            <td><input type="number" name="qty_{{ item.pk }}" value="{{ item.input_qty }}" min="0" max="{{ item.remaining_quantity }}" class="form-control form-control-sm cn-qty" {% if not item.remaining_quantity %}disabled{% endif %}></td>
+                            <td><input type="number" name="price_{{ item.pk }}" value="{{ item.input_price }}" min="0" step="0.01" class="form-control form-control-sm cn-price"></td>
+                            <td class="text-end pe-4 font-monospace cn-line">0.00</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                    <tfoot>
+                        <tr>
+                            <td colspan="6" class="text-end">รวมมูลค่าที่ลด ({% if po.tax_include %}รวม VAT{% else %}ก่อน VAT{% endif %})</td>
+                            <td class="text-end pe-4 font-monospace text-danger" id="cnTotal">0.00</td>
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
+            <p class="text-secondary small px-4 pt-3">"คืนได้" = จำนวนที่ยังเหลือในสต็อกจาก batch นี้ (ยังไม่ขายและยังไม่ลดหนี้) ระบบจะตัดสต็อกตามจำนวนที่คืน</p>
+        </div>
+
+        <div class="d-flex justify-content-end gap-2 mb-4">
+            <a href="{% url 'purchase_credit_note_list' %}" class="btn btn-ghost px-4">ย้อนกลับ</a>
+            <button type="submit" class="btn btn-brand px-4">บันทึกใบลดหนี้</button>
+        </div>
+    </form>
+    {% endif %}
+</div>
+
+<script>
+    // Filter the invoice dropdown as the user types
+    const search = document.getElementById('poSearch');
+    const select = document.getElementById('poSelect');
+    search.addEventListener('input', () => {
+        const q = search.value.toLowerCase();
+        for (const opt of select.options) {
+            if (opt.value) opt.hidden = q && !opt.text.toLowerCase().includes(q);
+        }
+    });
+
+    function recalc() {
+        let total = 0;
+        document.querySelectorAll('.cn-row').forEach(row => {
+            const qty = parseFloat(row.querySelector('.cn-qty').value) || 0;
+            const price = parseFloat(row.querySelector('.cn-price').value) || 0;
+            total += qty * price;
+            row.querySelector('.cn-line').textContent = (qty * price).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+        });
+        const el = document.getElementById('cnTotal');
+        if (el) el.textContent = total.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+    }
+    document.querySelectorAll('.cn-qty, .cn-price').forEach(i => i.addEventListener('input', recalc));
+    recalc();
+</script>
+{% endblock %}

@@ -19,6 +19,10 @@ urlpatterns = [
     path('purchases/', views.purchase_order_view, name='purchase_list'),
     path('purchases/edit/<int:pk>/', views.purchase_order_view, name='purchase_edit'),
     path('purchases/import-pdf/', views.purchase_pdf_import_view, name='purchase_pdf_import'),
+    path('purchases/credit-notes/', views.purchase_credit_note_list_view, name='purchase_credit_note_list'),
+    path('purchases/credit-notes/new/', views.purchase_credit_note_create_view, name='purchase_credit_note_create'),
+    path('purchases/credit-notes/<int:pk>/', views.purchase_credit_note_detail_view, name='purchase_credit_note_detail'),
+    path('purchases/credit-notes/<int:pk>/pdf/', views.purchase_credit_note_pdf_view, name='purchase_credit_note_pdf'),
     path('api/purchases/check-duplicate/', views.check_duplicate_po_fields, name='api_check_duplicate_po'),
 
     # --- Invoices ---

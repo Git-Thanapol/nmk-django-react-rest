@@ -86,6 +86,14 @@
           >
             <i class="bi bi-file-earmark-pdf me-2"></i>นำเข้า PDF ซื้อเข้า
           </a>
+
+          <a
+            class="nav-link {% if '/purchases/credit-notes/' in request.path %}active{% endif %}"
+            href="{% url 'purchase_credit_note_list' %}"
+            style="padding-left: 2.2rem; font-size: 0.9em;"
+          >
+            <i class="bi bi-arrow-return-left me-2"></i>ใบลดหนี้ซื้อ
+          </a>
           
           <a
             class="nav-link {% if request.path == '/invoice_list/' %}active{% endif %}"

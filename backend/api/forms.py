@@ -6,6 +6,7 @@ from django.core.validators import FileExtensionValidator
 from django import forms
 from django import forms
 from .models import PurchaseOrder, Company # <--- Make sure Company is imported
+from .models import PurchaseCreditNote
 
 class VendorForm(forms.ModelForm):
     company_selection = forms.CharField(
@@ -159,6 +160,31 @@ class PurchaseOrderForm(forms.ModelForm):
         if discount < 0:
             raise forms.ValidationError('ส่วนลดต้องไม่ติดลบ')
         return discount
+
+class PurchaseCreditNoteForm(forms.ModelForm):
+    class Meta:
+        model = PurchaseCreditNote
+        fields = ['credit_note_number', 'issue_date', 'reason', 'tax_sequence_number', 'tax_sender_date', 'notes']
+        widgets = {
+            'credit_note_number': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'เช่น CN-2026-0001'}),
+            'issue_date': forms.DateInput(attrs={'class': 'form-control', 'type': 'date'}, format='%Y-%m-%d'),
+            'reason': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'เช่น คืนสินค้าชำรุด'}),
+            'tax_sequence_number': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'ระบุเลขที่ลำดับภาษี'}),
+            'tax_sender_date': forms.DateInput(attrs={'class': 'form-control', 'type': 'date'}, format='%Y-%m-%d'),
+            'notes': forms.Textarea(attrs={'class': 'form-control', 'rows': 2}),
+        }
+
+    def __init__(self, *args, company=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.company = company
+        if not self.instance.pk:
+            self.fields['issue_date'].initial = timezone.now().date()
+
+    def clean_credit_note_number(self):
+        number = self.cleaned_data['credit_note_number'].strip()
+        if PurchaseCreditNote.objects.filter(company=self.company, credit_note_number=number).exists():
+            raise forms.ValidationError('เลขที่ใบลดหนี้นี้มีอยู่แล้วในบริษัทนี้')
+        return number
 
 class PurchaseItemForm(forms.ModelForm):
     class Meta:

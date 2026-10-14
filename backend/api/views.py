@@ -26,6 +26,7 @@ from pybaht import bahttext
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from datetime import datetime
+from decimal import Decimal
 import threading
 
 # Local apps – models
@@ -39,6 +40,8 @@ from .models import (
     PurchaseItem,
     PurchaseOrder,
     PurchaseAttachment,
+    PurchaseCreditNote,
+    PurchaseCreditNoteItem,
     Transaction,
     TransactionAttachment,
     Vendor,
@@ -58,6 +61,7 @@ from .forms import (
     PurchaseItemForm,
     PurchaseItemFormSet,
     PurchaseOrderForm,
+    PurchaseCreditNoteForm,
     ReportFilterForm,
     TransactionForm,
     VendorForm,
@@ -911,6 +915,8 @@ def purchase_order_view(request, pk=None):
                                 f"ไม่สามารถยกเลิก: มีใบหัก ณ ที่จ่ายสถานะ ISSUED ผูกอยู่ "
                                 f"(เล่ม {wht.book_number} เลขที่ {wht.cert_number}). กรุณาจัดการ WHT ก่อน"
                             )
+                        if po_instance.credit_notes.filter(status='ISSUED').exists():
+                            raise Exception("ไม่สามารถยกเลิก: มีใบลดหนี้ผูกอยู่ กรุณายกเลิกใบลดหนี้ก่อน")
                         _apply_cancellation(po, request,
                                             suffix_fields=['po_number', 'tax_sequence_number'],
                                             stock_reverser=_reverse_po_stock)
@@ -1269,6 +1275,136 @@ def purchase_pdf_import_view(request):
     }
     return render(request, 'purchase_pdf_import.html', context)
 
+
+# --- Purchase credit notes (ใบลดหนี้ซื้อ) ---
+
+def _credit_note_lines(request, po):
+    """Read qty_<item id>/price_<item id> inputs for each batch of the PO; returns (lines, errors)."""
+    lines, errors = [], []
+    for item in po.purchase_items.select_related('product').order_by('id'):
+        raw_qty = (request.POST.get(f'qty_{item.pk}') or '').strip()
+        if not raw_qty or raw_qty == '0':
+            continue
+        try:
+            qty = int(raw_qty)
+            price = Decimal(request.POST.get(f'price_{item.pk}') or item.unit_cost)
+        except (ValueError, ArithmeticError):
+            errors.append(f"{item.product.name}: จำนวนหรือราคาไม่ถูกต้อง")
+            continue
+        if qty < 0 or price < 0:
+            errors.append(f"{item.product.name}: จำนวนและราคาต้องไม่ติดลบ")
+        elif qty > item.remaining_quantity:
+            errors.append(f"{item.product.name}: คืนได้ไม่เกิน {item.remaining_quantity} ชิ้น (ที่เหลือในสต็อกจาก batch นี้)")
+        else:
+            lines.append((item, qty, price))
+    if not lines and not errors:
+        errors.append("กรุณาใส่จำนวนสินค้าที่คืนอย่างน้อย 1 รายการ")
+    return lines, errors
+
+
+@login_required
+def purchase_credit_note_list_view(request):
+    notes = PurchaseCreditNote.objects.select_related('purchase_order', 'purchase_order__vendor', 'company')
+    if request.GET.get('show_cancelled') != '1':
+        notes = notes.exclude(status='CANCELLED')
+    return render(request, 'purchase_credit_note_list.html', {'notes': notes})
+
+
+@login_required
+def purchase_credit_note_create_view(request):
+    po = None
+    po_id = request.POST.get('purchase_order') or request.GET.get('po')
+    if po_id:
+        po = get_object_or_404(PurchaseOrder.objects.select_related('vendor', 'company'), pk=po_id, status='PAID')
+
+    form = PurchaseCreditNoteForm(request.POST or None, company=po.company if po else None)
+    if request.method == 'POST' and po:
+        lines, errors = _credit_note_lines(request, po)
+        for e in errors:
+            messages.error(request, e)
+        if form.is_valid() and not errors:
+            with transaction.atomic():
+                # Lock batches so a sale can't take the same units meanwhile
+                locked = {i.pk: i for i in PurchaseItem.objects.select_for_update().filter(purchase_order=po)}
+                short = [i.product.name for i, qty, _ in lines if qty > locked[i.pk].remaining_quantity]
+                if short:
+                    messages.error(request, f"สต็อกเปลี่ยนระหว่างบันทึก กรุณาลองใหม่: {', '.join(short)}")
+                else:
+                    cn = form.save(commit=False)
+                    cn.company = po.company
+                    cn.purchase_order = po
+                    cn.tax_include = po.tax_include
+                    cn.tax_percent = po.tax_percent
+                    cn.created_by = request.user
+                    cn.save()
+                    for item, qty, price in lines:
+                        PurchaseCreditNoteItem.objects.create(
+                            credit_note=cn, purchase_item=item, product=item.product, quantity=qty, unit_cost=price)
+                        # .update() bypasses PurchaseItem.save(), which recalculates the PO
+                        PurchaseItem.objects.filter(pk=item.pk).update(remaining_quantity=F('remaining_quantity') - qty)
+                    cn.calculate_totals()
+                    messages.success(request, f"สร้างใบลดหนี้ {cn.credit_note_number} เรียบร้อย — ตัดสต็อกแล้ว")
+                    return redirect('purchase_credit_note_detail', pk=cn.pk)
+        for field, errs in form.errors.items():
+            for e in errs:
+                messages.error(request, f"{form.fields[field].label if field in form.fields else field}: {e}")
+
+    po_items = []
+    if po:
+        for item in po.purchase_items.select_related('product').order_by('id'):
+            item.credited_qty = sum(
+                c.quantity for c in item.credit_note_items.all() if c.credit_note.status == 'ISSUED')
+            item.input_qty = request.POST.get(f'qty_{item.pk}', '')
+            item.input_price = request.POST.get(f'price_{item.pk}', item.unit_cost)
+            po_items.append(item)
+
+    context = {
+        'form': form,
+        'po': po,
+        'po_items': po_items,
+        'purchase_orders': PurchaseOrder.objects.filter(status='PAID').select_related('vendor', 'company')
+                                                .order_by('-order_date', '-id'),
+    }
+    return render(request, 'purchase_credit_note_form.html', context)
+
+
+@login_required
+def purchase_credit_note_detail_view(request, pk):
+    cn = get_object_or_404(PurchaseCreditNote.objects.select_related('purchase_order__vendor', 'company'), pk=pk)
+
+    if request.method == 'POST' and request.POST.get('action') == 'cancel':
+        if cn.status == 'CANCELLED':
+            messages.error(request, "ใบลดหนี้นี้ถูกยกเลิกไปแล้ว")
+        else:
+            with transaction.atomic():
+                # Returned units go back into their original batches
+                for line in cn.items.all():
+                    PurchaseItem.objects.select_for_update().filter(pk=line.purchase_item_id).update(
+                        remaining_quantity=F('remaining_quantity') + line.quantity)
+                cn.status = 'CANCELLED'
+                _apply_cancellation(cn, request, suffix_fields=['credit_note_number', 'tax_sequence_number'],
+                                    stock_reverser=lambda obj: None)
+            messages.success(request, "ยกเลิกใบลดหนี้เรียบร้อย — คืนสต็อกกลับแล้ว")
+        return redirect('purchase_credit_note_detail', pk=cn.pk)
+
+    return render(request, 'purchase_credit_note_detail.html', {'cn': cn, 'items': cn.items.select_related('product')})
+
+
+@login_required
+def purchase_credit_note_pdf_view(request, pk):
+    cn = get_object_or_404(PurchaseCreditNote.objects.select_related('purchase_order__vendor', 'company'), pk=pk)
+    html_string = render_to_string('pdf/purchase_credit_note_print.html', {
+        'cn': cn,
+        'po': cn.purchase_order,
+        'items': cn.items.select_related('product'),
+        'correct_value': cn.original_pre_vat - cn.pre_vat_amount,
+    })
+    pdf_file = weasyprint.HTML(string=html_string, base_url=request.build_absolute_uri('/')).write_pdf()
+    response = HttpResponse(pdf_file, content_type='application/pdf')
+    response['Content-Disposition'] = f'attachment; filename="CreditNote_{cn.credit_note_number}.pdf"'
+    return response
+
+
 @login_required
 def product_mapping_view(request):
     """
@@ -1342,6 +1478,14 @@ def product_mapping_suggest_view(request):
         return JsonResponse(resp)
 
 
+def _credit_notes_for_report(company_filter, start_date, end_date, report_basis):
+    """Issued purchase credit notes in the period — same date basis as purchase orders."""
+    qs = PurchaseCreditNote.objects.filter(status='ISSUED', **company_filter).select_related('purchase_order__vendor')
+    if report_basis == 'create_date':
+        return qs.filter(issue_date__range=[start_date, end_date])
+    return qs.filter(tax_sender_date__range=[start_date, end_date])
+
+
 def report_dashboard_view(request):
     form = ReportFilterForm(request.POST or None)
     
@@ -1373,7 +1517,9 @@ def report_dashboard_view(request):
                                    .exclude(tax_sender_date__isnull=True) \
                                    .order_by('tax_sender_date')
 
-            return generate_purchase_tax_report(queryset, company_name_for_report, start_date, end_date, report_basis)
+            cn_qs = _credit_notes_for_report(company_filter, start_date, end_date, report_basis)
+            return generate_purchase_tax_report(queryset, company_name_for_report, start_date, end_date, report_basis,
+                                                credit_notes=cn_qs)
             
         # --- Report 2: Sales Tax ---
         elif report_type == 'sales_tax':
@@ -1412,7 +1558,9 @@ def report_dashboard_view(request):
                 po_qs = po_qs.filter(tax_sender_date__range=[start_date, end_date]).exclude(tax_sender_date__isnull=True)
                 inv_qs = inv_qs.filter(tax_sender_date__range=[start_date, end_date]).exclude(tax_sender_date__isnull=True)
 
-            return generate_combined_tax_report(po_qs, inv_qs, company_name_for_report, start_date, end_date, report_basis)
+            cn_qs = _credit_notes_for_report(company_filter, start_date, end_date, report_basis)
+            return generate_combined_tax_report(po_qs, inv_qs, company_name_for_report, start_date, end_date, report_basis,
+                                                credit_notes=cn_qs)
 
     context = {
         'form': form,

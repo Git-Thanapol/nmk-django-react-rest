@@ -123,8 +123,12 @@ class Product(models.Model):
         total_out = self.invoice_items.aggregate(
             total=Coalesce(Sum('quantity'), 0)
         )['total']
-        
-        return total_in - total_out
+
+        returned = self.credit_note_items.filter(credit_note__status='ISSUED').aggregate(
+            total=Coalesce(Sum('quantity'), 0)
+        )['total']
+
+        return total_in - total_out - returned
 
 class PurchaseOrder(models.Model):
     """Purchase order from vendors"""
@@ -254,6 +258,80 @@ class PurchaseAttachment(models.Model):
 
     def __str__(self):
         return f"Attachment for {self.purchase_order} - {self.file.name}"
+
+class PurchaseCreditNote(models.Model):
+    """ใบลดหนี้ที่เราออกให้ผู้ขาย เมื่อคืนสินค้าจากใบซื้อเข้า (ยอดเป็นค่าลบในรายงานภาษีซื้อ)"""
+    STATUS_CHOICES = [
+        ('ISSUED', 'ออกแล้ว'),
+        ('CANCELLED', 'ยกเลิก'),
+    ]
+
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='purchase_credit_notes')
+    purchase_order = models.ForeignKey(PurchaseOrder, on_delete=models.PROTECT, related_name='credit_notes')
+    credit_note_number = models.CharField(max_length=100, verbose_name="เลขที่ใบลดหนี้")
+    issue_date = models.DateField(default=timezone.now, verbose_name="วันที่ใบลดหนี้")
+    reason = models.CharField(max_length=255, verbose_name="เหตุผลการลดหนี้")
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='ISSUED')
+
+    # Copied from the source PO so the credit is taxed the same way
+    tax_include = models.BooleanField(default=True)
+    tax_percent = models.DecimalField(max_digits=5, decimal_places=2, default=7)
+    # Stored positive; reports show them negative
+    subtotal = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    tax_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    total_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    notes = models.TextField(blank=True, null=True)
+
+    tax_sender_date = models.DateField(null=True, blank=True)
+    tax_sequence_number = models.CharField(max_length=100, blank=True, null=True)
+    created_by = models.ForeignKey('auth.User', on_delete=models.PROTECT, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancelled_by = models.ForeignKey('auth.User', null=True, blank=True, on_delete=models.PROTECT, related_name='+')
+    cancel_reason = models.CharField(max_length=255, blank=True)
+
+    class Meta:
+        db_table = 'purchase_credit_notes'
+        ordering = ['-issue_date', '-id']
+
+    def __str__(self):
+        return f"{self.credit_note_number} ({self.company})"
+
+    def calculate_totals(self):
+        self.subtotal = sum((i.total_price for i in self.items.all()), Decimal('0'))
+        t_percent = Decimal(str(self.tax_percent))
+        if self.tax_include:
+            self.total_amount = self.subtotal
+            self.tax_amount = (self.subtotal - self.subtotal / (1 + t_percent / 100)).quantize(Decimal('0.01'))
+        else:
+            self.tax_amount = (self.subtotal * t_percent / 100).quantize(Decimal('0.01'))
+            self.total_amount = self.subtotal + self.tax_amount
+        self.save(update_fields=['subtotal', 'tax_amount', 'total_amount'])
+
+    @property
+    def pre_vat_amount(self):
+        return self.total_amount - self.tax_amount
+
+    @property
+    def original_pre_vat(self):
+        """มูลค่าตามใบกำกับเดิม (ก่อนภาษี)"""
+        return self.purchase_order.pre_vat_amount
+
+class PurchaseCreditNoteItem(models.Model):
+    """สินค้าที่คืน — ตัดจาก batch (PurchaseItem) เดิม"""
+    credit_note = models.ForeignKey(PurchaseCreditNote, on_delete=models.CASCADE, related_name='items')
+    purchase_item = models.ForeignKey(PurchaseItem, on_delete=models.PROTECT, related_name='credit_note_items')
+    product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name='credit_note_items')
+    quantity = models.PositiveIntegerField(validators=[MinValueValidator(1)])
+    unit_cost = models.DecimalField(max_digits=10, decimal_places=2)
+    total_price = models.DecimalField(max_digits=12, decimal_places=2, editable=False)
+
+    class Meta:
+        db_table = 'purchase_credit_note_items'
+
+    def save(self, *args, **kwargs):
+        self.total_price = self.quantity * self.unit_cost
+        super().save(*args, **kwargs)
 
 class Invoice(models.Model):
     """Sales Invoice with platform integration fields"""

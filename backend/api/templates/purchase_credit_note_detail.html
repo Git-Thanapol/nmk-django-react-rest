@@ -1,0 +1,76 @@
+{% extends 'base.html' %}
+{% load humanize %}
+
+{% block title %}Credit Note {{ cn.credit_note_number }}{% endblock %}
+{% block page_title %}ใบลดหนี้ซื้อ{% endblock %}
+
+{% block content %}
+<div class="container-fluid p-0">
+    <div class="card rounded-xl mb-4 shadow-sm {% if cn.status == 'CANCELLED' %}border-danger{% endif %}">
+        <div class="card-header bg-transparent border-secondary py-3 d-flex justify-content-between align-items-center">
+            <h5 class="mb-0 text-white">
+                <i class="bi bi-arrow-return-left me-2"></i>ใบลดหนี้ <span class="text-warning">{{ cn.credit_note_number }}</span>
+                {% if cn.status == 'CANCELLED' %}<span class="badge bg-danger ms-2">ยกเลิก</span>{% endif %}
+            </h5>
+            <a href="{% url 'purchase_credit_note_pdf' cn.pk %}" class="btn btn-sm btn-outline-info">
+                <i class="bi bi-file-earmark-pdf me-1"></i>ดาวน์โหลด PDF
+            </a>
+        </div>
+        <div class="card-body">
+            <div class="row g-3 small">
+                <div class="col-md-3"><span class="text-secondary">บริษัท:</span> {{ cn.company.name }}</div>
+                <div class="col-md-3"><span class="text-secondary">ผู้ขาย:</span> {{ cn.purchase_order.vendor.name }}</div>
+                <div class="col-md-3"><span class="text-secondary">วันที่:</span> {{ cn.issue_date|date:"d/m/Y" }}</div>
+                <div class="col-md-3"><span class="text-secondary">อ้างอิงใบกำกับ:</span>
+                    <a href="{% url 'purchase_edit' cn.purchase_order.pk %}" class="text-info">{{ cn.purchase_order.vendor_invoice_number|default:cn.purchase_order.po_number }}</a>
+                    ({{ cn.purchase_order.order_date|date:"d/m/Y" }})</div>
+                <div class="col-md-3"><span class="text-secondary">เลขที่ลำดับภาษี:</span> {{ cn.tax_sequence_number|default:"-" }}</div>
+                <div class="col-md-3"><span class="text-secondary">วันที่กำหนดส่งภาษี:</span> {{ cn.tax_sender_date|date:"d/m/Y"|default:"-" }}</div>
+                <div class="col-md-6"><span class="text-secondary">เหตุผล:</span> {{ cn.reason }}</div>
+                {% if cn.notes %}<div class="col-12"><span class="text-secondary">หมายเหตุ:</span> {{ cn.notes }}</div>{% endif %}
+                {% if cn.status == 'CANCELLED' %}
+                <div class="col-12 text-danger">ยกเลิกโดย {{ cn.cancelled_by.username }} เมื่อ {{ cn.cancelled_at|date:"d/m/Y H:i" }} — {{ cn.cancel_reason|default:"-" }}</div>
+                {% endif %}
+            </div>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-darkish align-middle mb-0">
+                <thead>
+                    <tr class="text-secondary small">
+                        <th class="ps-4">#</th><th>สินค้า</th><th class="text-end">จำนวน</th>
+                        <th class="text-end">ราคา/หน่วย</th><th class="text-end pe-4">จำนวนเงิน</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for line in items %}
+                    <tr>
+                        <td class="ps-4">{{ forloop.counter }}</td>
+                        <td>{{ line.product.sku }} - {{ line.product.name }}</td>
+                        <td class="text-end">{{ line.quantity }}</td>
+                        <td class="text-end font-monospace">{{ line.unit_cost|floatformat:2|intcomma }}</td>
+                        <td class="text-end pe-4 font-monospace">{{ line.total_price|floatformat:2|intcomma }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+                <tfoot class="small">
+                    <tr><td colspan="4" class="text-end">มูลค่าก่อนภาษี</td><td class="text-end pe-4 font-monospace text-danger">-{{ cn.pre_vat_amount|floatformat:2|intcomma }}</td></tr>
+                    <tr><td colspan="4" class="text-end">ภาษีมูลค่าเพิ่ม {{ cn.tax_percent|floatformat:0 }}%</td><td class="text-end pe-4 font-monospace text-danger">-{{ cn.tax_amount|floatformat:2|intcomma }}</td></tr>
+                    <tr class="fw-bold"><td colspan="4" class="text-end">รวมลดหนี้สุทธิ</td><td class="text-end pe-4 font-monospace text-danger">-{{ cn.total_amount|floatformat:2|intcomma }}</td></tr>
+                </tfoot>
+            </table>
+        </div>
+    </div>
+
+    <div class="d-flex justify-content-between mb-4">
+        <a href="{% url 'purchase_credit_note_list' %}" class="btn btn-ghost px-4">ย้อนกลับ</a>
+        {% if cn.status == 'ISSUED' %}
+        <form method="POST" class="d-flex gap-2" onsubmit="return confirm('ยืนยันยกเลิกใบลดหนี้? สต็อกที่คืนจะถูกเพิ่มกลับ')">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="cancel">
+            <input type="text" name="cancel_reason" class="form-control form-control-sm" placeholder="เหตุผลการยกเลิก" style="width:240px">
+            <button type="submit" class="btn btn-outline-danger btn-sm px-3">ยกเลิกใบลดหนี้</button>
+        </form>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

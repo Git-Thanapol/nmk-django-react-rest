@@ -1,0 +1,334 @@
+{% load static %}
+{% load humanize %}
+{% load report_tags %}
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <title>Credit Note {{ cn.credit_note_number }}</title>
+    
+    <style>
+        /* 1. Font Configuration */
+        @font-face {
+            font-family: 'Sarabun';
+            src: url('{% static "fonts/Sarabun-Regular.ttf" %}');
+        }
+
+        /* 2. Page Layout */
+        @page {
+            size: A4;
+            margin: 1cm;
+            
+            @bottom-center {
+                content: "หน้า " counter(page) " / " counter(pages);
+                font-family: 'Sarabun';
+                font-size: 10px;
+            }
+        }
+
+        /* 3. Global Styles */
+        body {
+            font-family: 'Sarabun', sans-serif;
+            font-size: 12px;
+            line-height: 1.4;
+            color: #000;
+            margin: 0;
+            padding: 0;
+        }
+
+        /* --- LAYOUT FIX: Flexbox for Sticky Footer without Overlap --- */
+        .page-container {
+            display: flex;
+            flex-direction: column;
+            
+            /* Ensure at least full page height so footer sits at bottom */
+            min-height: 265mm; /* Slightly less than A4 (297mm) - Margins to avoid forced break */
+            
+            position: relative;
+            page-break-after: always;
+        }
+        
+        .page-container:last-child {
+            page-break-after: avoid;
+        }
+
+        /* Wrapper for main content to push footer down */
+        .content-wrap {
+            flex: 1 0 auto; /* Grow to fill empty space */
+        }
+
+        /* Signature Section - Natural Flow (No Absolute) */
+        .signature-section {
+            flex: 0 0 auto; /* Don't shrink */
+            margin-top: 30px; /* Safe distance from content */
+            width: 100%;
+        }
+
+        /* Utilities */
+        .text-right { text-align: right; }
+        .text-center { text-align: center; }
+        .fw-bold { font-weight: bold; }
+        .w-100 { width: 100%; }
+        
+        /* Tables */
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 10px;
+        }
+        
+        th, td {
+            padding: 4px 6px;
+            vertical-align: top;
+        }
+
+        /* Header Table */
+        .header-table td { padding: 0; }
+        .company-name { font-size: 16px; font-weight: bold; }
+        .doc-title { font-size: 20px; font-weight: bold; }
+
+        /* Info Boxes */
+        .box-container {
+            border: 1px solid #000;
+            border-radius: 4px;
+            padding: 10px;
+            height: 100px;
+        }
+        .info-row { margin-bottom: 4px; }
+        .info-label { font-weight: bold; display: inline-block; width: 80px; }
+
+        /* Items Table */
+        .items-table th {
+            background-color: #f0f0f0;
+            border: 1px solid #000;
+            font-weight: bold;
+            text-align: center;
+        }
+        .items-table td {
+            border-left: 1px solid #000;
+            border-right: 1px solid #000;
+        }
+        .items-table tr:last-child td {
+            border-bottom: 1px solid #000;
+        }
+
+        /* Totals */
+        .baht-box {
+            border: 1px solid #000;
+            background-color: #f9f9f9;
+            padding: 8px;
+            margin-bottom: 10px;
+        }
+        .totals-table td {
+            border: 1px solid #000;
+            padding: 4px;
+        }
+        .totals-bg { background-color: #f0f0f0; font-weight: bold; }
+
+        /* Signatures */
+        .sig-table td {
+            border: 1px solid #000;
+            border-radius: 4px;
+            text-align: center;
+            vertical-align: bottom;
+            height: 80px;
+            padding-bottom: 10px;
+            width: 25%;
+        }
+        .sig-header {
+            background-color: #f0f0f0;
+            border-bottom: 1px solid #000;
+            font-weight: bold;
+            display: block;
+            padding: 4px;
+            margin-bottom: 40px; 
+        }
+        
+        /* Inner Tables */
+        .inner-box-table { width: 100%; border: none; margin: 0; }
+        .inner-box-table td { border: none; padding: 1px 2px; vertical-align: top; }
+        .inner-label-col { width: 110px; font-weight: bold; white-space: nowrap; }
+    </style>
+</head>
+<body>
+
+    {% for i in "12" %}
+    <div class="page-container">
+
+        <div class="content-wrap">
+
+            <table class="header-table">
+                <tr>
+                    <td width="60%">
+                        <div class="company-name">{{ cn.company.name|default:"-" }}</div>
+                        <div>{{ cn.company.address|default:"-"|linebreaksbr }}</div>
+                        <div>โทรศัพท์: {{ cn.company.phone|default:"-" }}</div>
+                        <div>หมายเลขประจำตัวผู้เสียภาษี: {{ cn.company.tax_id|default:"-" }} / สำนักงานใหญ่</div>
+                    </td>
+                    <td width="50%" class="text-right">
+                        <div class="doc-title">ใบลดหนี้</div>
+                        <div style="font-size: 14px; margin-top: 5px;">
+                            {% if forloop.first %}ต้นฉบับ / Original{% else %}สำเนา / Copy{% endif %}
+                        </div>
+                    </td>
+                </tr>
+            </table>
+
+            <div style="height: 10px;"></div>
+
+            <table>
+                <tr>
+                    <td width="50%" style="padding: 0 5px 0 0;">
+                        <div class="box-container">
+                            <table class="inner-box-table">
+                                <tr>
+                                    <td class="inner-label-col" style="width: 80px;">ชื่อ:</td>
+                                    <td>{{ po.vendor.name|default:"-" }}</td>
+                                </tr>
+                                <tr>
+                                    <td class="inner-label-col" style="width: 80px;">ที่อยู่:</td>
+                                    <td>{{ po.vendor.address|default:"-"|linebreaksbr }}</td>
+                                </tr>
+                                <tr>
+                                    <td class="inner-label-col" style="width: 80px;">เลขผู้เสียภาษี:</td>
+                                    <td>{{ po.vendor.tax_id|default:"-" }}</td>
+                                </tr>
+                            </table>
+                        </div>
+                    </td>
+                    <td width="50%" style="padding: 0 0 0 5px;">
+                        <div class="box-container">
+                            <table class="inner-box-table">
+                                <tr>
+                                    <td class="inner-label-col">วันที่:</td>
+                                    <td>{{ cn.issue_date|date:"d/m/Y" }}</td>
+                                </tr>
+                                <tr>
+                                    <td class="inner-label-col">เลขที่ใบลดหนี้:</td>
+                                    <td>{{ cn.credit_note_number }}</td>
+                                </tr>
+                                <tr>
+                                    <td class="inner-label-col">อ้างอิงใบกำกับภาษี:</td>
+                                    <td>{{ po.vendor_invoice_number|default:po.po_number }}</td>
+                                </tr>
+                                <tr>
+                                    <td class="inner-label-col">ลงวันที่:</td>
+                                    <td>{{ po.order_date|date:"d/m/Y" }}</td>
+                                </tr>
+                            </table>
+                        </div>
+                    </td>
+                </tr>
+            </table>
+
+            <table class="items-table">
+                <thead>
+                    <tr>
+                        <th width="5%">#</th>
+                        <th width="15%">รหัสสินค้า</th>
+                        <th width="40%">รายการ</th>
+                        <th width="10%">จำนวน</th>
+                        <th width="10%">หน่วยละ</th>
+                        <th width="10%">ส่วนลด</th>
+                        <th width="10%">จำนวนเงิน</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for item in items %}
+                    <tr>
+                        <td class="text-center">{{ forloop.counter }}</td>
+                        <td>{{ item.product.sku|default:"-" }}</td>
+                        <td>{{ item.product.name }}</td>
+                        <td class="text-center">{{ item.quantity }}</td>
+                        <td class="text-right">{{ item.unit_cost|floatformat:2|intcomma }}</td>
+                        <td class="text-right">-</td>
+                        <td class="text-right">{{ item.total_price|floatformat:2|intcomma }}</td>
+                    </tr>
+                    {% endfor %}
+
+                    {% for i in "12345" %}
+                    {% if forloop.counter > items|length %}
+                    <tr>
+                        <td style="color:transparent">.</td>
+                        <td></td><td></td><td></td><td></td><td></td><td></td>
+                    </tr>
+                    {% endif %}
+                    {% endfor %}
+                </tbody>
+            </table>
+
+            <table>
+                <tr>
+                    <td width="65%" style="padding-right: 10px;">
+                        <div class="baht-box">
+                            <strong>ยอดลดหนี้สุทธิ </strong> ({{ cn.total_amount|bahttext }})
+                        </div>
+                        <div style="font-size: 11px;">
+                            <strong>เหตุผลการลดหนี้:</strong> {{ cn.reason }}
+                        </div>
+                        {% if cn.notes %}
+                        <div style="font-size: 10px; color: red;">หมายเหตุ: {{ cn.notes }}</div>
+                        {% endif %}
+                    </td>
+                    <td width="35%">
+                        <table class="totals-table">
+                            <tr>
+                                <td class="text-right">มูลค่าตามใบกำกับเดิม</td>
+                                <td class="text-right">{{ cn.original_pre_vat|floatformat:2|intcomma }}</td>
+                            </tr>
+                            <tr>
+                                <td class="text-right">มูลค่าที่ถูกต้อง</td>
+                                <td class="text-right">{{ correct_value|floatformat:2|intcomma }}</td>
+                            </tr>
+                            <tr>
+                                <td class="text-right">ผลต่าง</td>
+                                <td class="text-right">{{ cn.pre_vat_amount|floatformat:2|intcomma }}</td>
+                            </tr>
+                            <tr>
+                                <td class="text-right">VAT {{ cn.tax_percent|floatformat:0 }}%</td>
+                                <td class="text-right">{{ cn.tax_amount|floatformat:2|intcomma }}</td>
+                            </tr>
+                            <tr class="totals-bg">
+                                <td class="text-right">ยอดลดหนี้สุทธิ</td>
+                                <td class="text-right">{{ cn.total_amount|floatformat:2|intcomma }}</td>
+                            </tr>
+                        </table>
+                    </td>
+                </tr>
+            </table>
+
+        </div> <div class="signature-section">
+            <table class="sig-table" style="border-spacing: 5px; border-collapse: separate;">
+                <tr>
+                    <td>
+                        <div class="sig-header">ผู้ส่งสินค้า</div>
+                        <div style="height: 45px;"></div>
+                        __________________<br>
+                        วันที่ ..../..../....
+                    </td>
+                    <td>
+                        <div class="sig-header">ผู้รับสินค้า</div>
+                        <div style="height: 45px;"></div>
+                        __________________<br>
+                        วันที่ ..../..../....
+                    </td>
+                    <td>
+                        <div class="sig-header">ผู้ตรวจสอบ</div>
+                        <div style="height: 45px;"></div>
+                        __________________<br>
+                        วันที่ ..../..../....
+                    </td>
+                    <td>
+                        <div class="sig-header">ผู้อนุมัติ</div>
+                        <div style="height: 45px;"></div>
+                        __________________<br>
+                        วันที่ ..../..../....
+                    </td>
+                </tr>
+            </table>
+        </div>
+
+    </div> {% endfor %}
+
+</body>
+</html>
