@@ -28,8 +28,8 @@ def _purchase_tax_rows(queryset, credit_notes, report_basis):
     for po in queryset:
         rows.append({
             'sort': po.order_date if report_basis == 'create_date' else po.tax_sender_date,
-            'date': po.order_date, 'doc_no': po.po_number, 'vendor': po.vendor,
-            'value': po.subtotal, 'vat': po.tax_amount,
+            'date': po.order_date, 'doc_no': po.vendor_invoice_number or po.po_number, 'vendor': po.vendor,
+            'value': po.pre_vat_amount, 'vat': po.tax_amount,
         })
     for cn in credit_notes or []:
         rows.append({
@@ -97,6 +97,7 @@ def generate_purchase_tax_report(queryset, company, start_date, end_date, report
         thai_date = f"{po_date.day:02d}/{po_date.month:02d}/{po_date.year+543}"
         vendor_name = row['vendor'].name if row['vendor'] else "Unknown"
         vendor_tax = getattr(row['vendor'], 'tax_id', '')
+        branch = getattr(row['vendor'], 'branch_number', '')
         val = row['value']
         vat = row['vat']
         total_value += val
@@ -104,7 +105,7 @@ def generate_purchase_tax_report(queryset, company, start_date, end_date, report
 
         data = [
             (seq, 'center'), (thai_date, 'center'), (row['doc_no'], 'left'), 
-            (vendor_name, 'left'), (vendor_tax, 'center'), ('X', 'center'), ('', 'center'),
+            (vendor_name, 'left'), (vendor_tax, 'center'), ('' if branch else 'X', 'center'), (branch, 'center'),
             (val, 'number'), (vat, 'number'),
         ]
         
@@ -142,6 +143,38 @@ def generate_purchase_tax_report(queryset, company, start_date, end_date, report
     response = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
     response['Content-Disposition'] = f'attachment; filename="Purchase_Tax_{report_basis}_{start_date}.xlsx"'
     wb.save(response)
+    return response
+
+PURCHASE_TAX_PDF_ROWS = 28  # rows per landscape A4 page, as in the client's sample
+
+def generate_purchase_tax_pdf(queryset, company, start_date, end_date, report_basis='create_date',
+                              credit_notes=None, base_url=None):
+    """Same rows as the Excel purchase tax report, laid out like the client's PDF sample."""
+    import weasyprint
+    from django.template.loader import render_to_string
+
+    rows = _purchase_tax_rows(queryset, credit_notes, report_basis)
+    for i, r in enumerate(rows, 1):
+        r['seq'] = i
+        r['thai_date'] = f"{r['date'].day:02d}/{r['date'].month:02d}/{r['date'].year + 543}"
+        r['branch'] = getattr(r['vendor'], 'branch_number', '') or ''
+    pages = [rows[i:i + PURCHASE_TAX_PDF_ROWS] for i in range(0, len(rows), PURCHASE_TAX_PDF_ROWS)] or [[]]
+    now = datetime.now()
+    html = render_to_string('pdf/purchase_tax_report.html', {
+        'company_name': str(company),
+        'company_tax_id': getattr(company, 'tax_id', None) or '-',
+        'tax_month': get_thai_month_year(start_date),
+        'printed_date': now.strftime('%d/%m/%Y'),
+        'printed_time': now.strftime('%H:%M:%S'),
+        'pages': pages,
+        'page_count': len(pages),
+        'row_count': len(rows),
+        'total_value': sum((r['value'] for r in rows), Decimal('0')),
+        'total_vat': sum((r['vat'] for r in rows), Decimal('0')),
+    })
+    pdf = weasyprint.HTML(string=html, base_url=base_url).write_pdf()
+    response = HttpResponse(pdf, content_type='application/pdf')
+    response['Content-Disposition'] = f'attachment; filename="Purchase_Tax_{report_basis}_{start_date}.pdf"'
     return response
 
 def generate_sales_tax_report(queryset, company, start_date, end_date, report_basis='create_date'):
@@ -470,7 +503,7 @@ def generate_combined_tax_report(po_qs, inv_qs, company_name, start_date, end_da
 
     combined_data = []
     for po in po_qs:
-        combined_data.append({'sort_date': po.order_date if report_basis == 'create_date' else po.tax_sender_date, 'priority': 1, 'doc_no': po.po_number, 'type': 'ซื้อ (Buy)', 'name': po.vendor.name if po.vendor else '-', 'tax_id': getattr(po.vendor, 'tax_id', '-'), 'buy_base': po.subtotal, 'buy_vat': po.tax_amount, 'sell_base': 0, 'sell_vat': 0})
+        combined_data.append({'sort_date': po.order_date if report_basis == 'create_date' else po.tax_sender_date, 'priority': 1, 'doc_no': po.vendor_invoice_number or po.po_number, 'type': 'ซื้อ (Buy)', 'name': po.vendor.name if po.vendor else '-', 'tax_id': getattr(po.vendor, 'tax_id', '-'), 'buy_base': po.pre_vat_amount, 'buy_vat': po.tax_amount, 'sell_base': 0, 'sell_vat': 0})
     for cn in credit_notes or []:
         combined_data.append({'sort_date': cn.issue_date if report_basis == 'create_date' else cn.tax_sender_date, 'priority': 1, 'doc_no': cn.credit_note_number, 'type': 'ลดหนี้ซื้อ', 'name': cn.purchase_order.vendor.name, 'tax_id': cn.purchase_order.vendor.tax_id or '-', 'buy_base': -cn.pre_vat_amount, 'buy_vat': -cn.tax_amount, 'sell_base': 0, 'sell_vat': 0})
     for inv in inv_qs:

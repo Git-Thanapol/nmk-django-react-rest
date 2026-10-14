@@ -142,6 +142,9 @@
                 </div>
                 <div class="modal-footer bg-light">
                     <button type="button" class="btn btn-ghost" data-bs-dismiss="modal">ยกเลิก</button>
+                    <button type="submit" name="format" value="pdf" class="btn btn-outline-danger" id="pdfButton" style="display:none">
+                        <i class="bi bi-file-earmark-pdf me-2"></i>ดาวน์โหลด PDF
+                    </button>
                     <button type="submit" class="btn btn-primary">
                         <i class="bi bi-download me-2"></i>ดาวน์โหลด Excel
                     </button>
@@ -166,6 +169,7 @@
             
             modalTitle.textContent = reportName;
             typeInput.value = reportType;
+            document.getElementById('pdfButton').style.display = reportType === 'purchase_tax' ? '' : 'none';
 
             // Logic: Hide "Report Basis" selector if it's a Stock Report
             if (reportType === 'stock_report') {

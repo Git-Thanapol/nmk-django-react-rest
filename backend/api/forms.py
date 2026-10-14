@@ -22,7 +22,7 @@ class VendorForm(forms.ModelForm):
 
     class Meta:
         model = Vendor
-        fields = ['name', 'contact_person', 'phone', 'email', 'address', 'national_id', 'tax_id', 'is_active']
+        fields = ['name', 'contact_person', 'phone', 'email', 'address', 'national_id', 'tax_id', 'branch_number', 'is_active']
         widgets = {
             'name': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'ชื่อผู้ขาย / บริษัท'}),
             'contact_person': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'ชื่อผู้ติดต่อ'}),
@@ -31,8 +31,17 @@ class VendorForm(forms.ModelForm):
             'address': forms.Textarea(attrs={'class': 'form-control', 'rows': 2, 'placeholder': 'ที่อยู่ผู้ขาย'}),
             'national_id': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'เลขประจำตัวประชาชน 13 หลัก', 'maxlength': '13'}),
             'tax_id': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'เลขประจำตัวผู้เสียภาษีอากรไม่ต้องมีขีด', 'maxlength': '13'}),
+            'branch_number': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'เว้นว่าง = สำนักงานใหญ่ เช่น 00055', 'maxlength': '5'}),
             'is_active': forms.CheckboxInput(attrs={'class': 'form-check-input'}),
         }
+
+    def clean_branch_number(self):
+        raw = (self.cleaned_data.get('branch_number') or '').strip()
+        if not raw:
+            return ''
+        if not raw.isdigit():
+            raise forms.ValidationError('สาขาที่ต้องเป็นตัวเลข เช่น 00055')
+        return '' if int(raw) == 0 else raw.zfill(5)
 
     # ADD THIS METHOD
     def __init__(self, *args, **kwargs):

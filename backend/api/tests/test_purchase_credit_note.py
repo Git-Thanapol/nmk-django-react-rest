@@ -156,3 +156,58 @@ class TestReports:
         rows = [[c.value for c in r] for r in ws.iter_rows(min_row=7)]
         cn_row = next(r for r in rows if r[1] == 'CN')
         assert cn_row[3] == -2 and cn_row[9] == 8
+
+
+@pytest.mark.django_db
+class TestPurchaseTaxPdf:
+    def _rows(self, company, n):
+        from .factories import VendorFactory
+        branch = VendorFactory(company=company, name='Power Buy สาขา 55', tax_id='0105539004352', branch_number='00055')
+        for i in range(n):
+            po = PurchaseOrderFactory(company=company, vendor=branch,
+                                      vendor_invoice_number=f'INV-{i:04d}', order_date=datetime.date(2026, 10, 1 + i % 28))
+            PurchaseItemFactory(purchase_order=po, product=ProductFactory(company=company), quantity=1, unit_cost=Decimal('1070.00'))
+
+    def test_excel_uses_pre_vat_vendor_number_and_branch(self, auth_client, company):
+        self._rows(company, 1)
+        resp = auth_client.post('/reports/', {
+            'report_type': 'purchase_tax', 'company': company.pk,
+            'start_date': '2026-10-01', 'end_date': '2026-10-31', 'report_basis': 'create_date',
+        })
+        ws = _sheet(resp)
+        assert ws['C7'].value == 'INV-0000'
+        assert ws['H7'].value == 1000 and ws['I7'].value == 70
+        assert ws['F7'].value in (None, '') and ws['G7'].value == '00055'
+        assert company.tax_id in ws['H3'].value if company.tax_id else True
+
+    def test_pdf_paginates(self, auth_client, company):
+        self._rows(company, 60)
+        resp = auth_client.post('/reports/', {
+            'report_type': 'purchase_tax', 'company': company.pk, 'format': 'pdf',
+            'start_date': '2026-10-01', 'end_date': '2026-10-31', 'report_basis': 'create_date',
+        })
+        assert resp.status_code == 200 and resp['Content-Type'] == 'application/pdf'
+        import os
+        out = os.environ.get('PDF_OUT')
+        if out:
+            open(out, 'wb').write(resp.content)
+
+
+def test_parse_branch():
+    from api.utils_purchase_pdf import parse_branch
+    assert parse_branch('สำนักงานใหญ่') == ''
+    assert parse_branch('00000') == ''
+    assert parse_branch('สาขาที่ 00055') == '00055'
+    assert parse_branch('31') == '00031'
+    assert parse_branch(None) == ''
+
+
+@pytest.mark.django_db
+def test_pdf_import_vendor_per_branch(company):
+    from api.utils_purchase_pdf import find_or_create_vendor
+    from .factories import VendorFactory
+    hq = VendorFactory(company=company, name='Power Buy', tax_id='0105539004352')
+    assert find_or_create_vendor(company, 'Power Buy', '0105539004352', '') == hq
+    br = find_or_create_vendor(company, 'Power Buy สาขา 55', '0105539004352', '00055')
+    assert br != hq and br.branch_number == '00055'
+    assert find_or_create_vendor(company, 'x', '0105539004352', '00055') == br

@@ -127,6 +127,7 @@ def normalize(data: dict) -> dict:
         'vendor_name': str(data.get('vendor_name') or '').strip()[:200],
         'vendor_tax_id': re.sub(r'\D', '', str(data.get('vendor_tax_id') or ''))[:20],
         'vendor_address': str(data.get('vendor_address') or '').strip(),
+        'vendor_branch': parse_branch(data.get('vendor_branch')),
         'items': items,
         'subtotal': gross.quantize(_CENT),
         'discount_amount': discount.quantize(_CENT),
@@ -136,18 +137,26 @@ def normalize(data: dict) -> dict:
     }
 
 
-def find_or_create_vendor(company, name: str, tax_id: str) -> Vendor:
-    """Match by tax ID first, then by name; create when not found."""
+def parse_branch(value) -> str:
+    """'สาขาที่ 00055' -> '00055'; head office / missing -> ''."""
+    digits = re.sub(r'\D', '', str(value or ''))
+    if not digits or int(digits) == 0:
+        return ''
+    return digits[-5:].zfill(5)
+
+
+def find_or_create_vendor(company, name: str, tax_id: str, branch: str = '') -> Vendor:
+    """Match by tax ID + branch first, then by name; create when not found."""
     if tax_id:
-        vendor = (Vendor.objects.filter(tax_id=tax_id, company=company).first()
-                  or Vendor.objects.filter(tax_id=tax_id, company__isnull=True).first())
+        same = Vendor.objects.filter(tax_id=tax_id, branch_number=branch)
+        vendor = same.filter(company=company).first() or same.filter(company__isnull=True).first()
         if vendor:
             return vendor
     name = name or f'ผู้ขาย {tax_id}'.strip()
     vendor = Vendor.objects.filter(company=company, name=name).first()
     if vendor:
         return vendor
-    return Vendor.objects.create(company=company, name=name, tax_id=tax_id or None)
+    return Vendor.objects.create(company=company, name=name, tax_id=tax_id or None, branch_number=branch)
 
 
 def find_duplicate(company, vendor_tax_id: str, vendor_name: str, invoice_number: str):
@@ -162,7 +171,8 @@ def find_duplicate(company, vendor_tax_id: str, vendor_name: str, invoice_number
 def create_pending_order(company, user, header: dict, pdf_file) -> PurchaseOrder:
     """Create the PENDING_REVIEW order and attach the source PDF."""
     with transaction.atomic():
-        vendor = find_or_create_vendor(company, header['vendor_name'], header['vendor_tax_id'])
+        vendor = find_or_create_vendor(company, header['vendor_name'], header['vendor_tax_id'],
+                                       header.get('vendor_branch', ''))
         po = PurchaseOrder(
             company=company,
             vendor=vendor,

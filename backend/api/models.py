@@ -71,6 +71,8 @@ class Vendor(models.Model):
     address = models.TextField(blank=True,null=True)
     national_id = models.CharField(max_length=13, blank=True, null=True, verbose_name="เลขประจำตัวประชาชน")
     tax_id = models.CharField(max_length=20, blank=True, null=True)
+    # Blank = สำนักงานใหญ่; otherwise the 5-digit branch number from the tax invoice
+    branch_number = models.CharField(max_length=5, blank=True, default='', verbose_name="สาขาที่")
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     
