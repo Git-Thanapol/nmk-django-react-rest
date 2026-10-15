@@ -246,10 +246,6 @@
                                            step="0.01" value="{{ form.instance.discount_amount|default:'0.00' }}">
                                 </div>
                             </div>
-                            <div class="d-flex justify-content-between align-items-center mb-2">
-                                <span class="text-secondary">ค่าขนส่ง</span>
-                                <div style="width: 120px;">{{ form.shipping_cost }}</div>
-                            </div>
                             <div class="d-flex align-items-center justify-content-between mb-3">
                                 <div class="d-flex align-items-center gap-2">
                                     <span class="text-secondary">รวมภาษี ?</span>
@@ -489,7 +485,6 @@ document.addEventListener('DOMContentLoaded', function() {
     const addRowBtn = document.getElementById('add-row');
     const taxCheck = document.getElementById('id_tax_include');
     const taxPercentInput = document.getElementById('id_tax_percent');
-    const shippingInput = document.getElementById('id_shipping_cost');
     const discountInput = document.getElementById('id_discount_amount');
 
     // Batch Filters
@@ -577,7 +572,7 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     });
 
-    [taxCheck, taxPercentInput, shippingInput, discountInput].forEach(el => {
+    [taxCheck, taxPercentInput, discountInput].forEach(el => {
         if(el) { el.addEventListener('input', calculateAll); el.addEventListener('change', calculateAll); }
     });
 
@@ -597,7 +592,6 @@ document.addEventListener('DOMContentLoaded', function() {
         });
 
         const taxPercent = parseFloat(taxPercentInput.value) || 0;
-        const shipping = parseFloat(shippingInput.value) || 0;
         const discount = parseFloat(discountInput.value) || 0;
         const isTaxIncluded = taxCheck.checked;
         
@@ -607,10 +601,10 @@ document.addEventListener('DOMContentLoaded', function() {
 
         if (isTaxIncluded) {
             taxAmount = taxableBase - (taxableBase / (1 + (taxPercent / 100)));
-            grandTotal = (subtotal - discount) + shipping;
+            grandTotal = subtotal - discount;
         } else {
             taxAmount = taxableBase * (taxPercent / 100);
-            grandTotal = (subtotal - discount) + taxAmount + shipping;
+            grandTotal = (subtotal - discount) + taxAmount;
         }
 
         document.getElementById('displaySubtotal').textContent = subtotal.toFixed(2);

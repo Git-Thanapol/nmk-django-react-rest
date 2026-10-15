@@ -35,3 +35,52 @@ class TestInvoiceItemNote:
         form = InvoiceItemForm({'product': item.product_id, 'quantity': 1, 'unit_price': '10', 'note': 'สีชมพู'}, instance=item)
         assert form.is_valid(), form.errors
         assert form.save().note == 'สีชมพู'
+
+
+@pytest.mark.django_db
+class TestInvoicePdfLayout:
+    def _html(self, auth_client, inv, abbr=False):
+        from unittest import mock
+        with mock.patch('api.views.weasyprint.HTML') as html:
+            html.return_value.write_pdf.return_value = b'%PDF'
+            auth_client.get(f'/invoice/{inv.pk}/pdf/' + ('?abbr=1' if abbr else ''))
+            return html.call_args.kwargs['string']
+
+    def test_note_row_and_fixed_lines(self, auth_client):
+        from api.views import INVOICE_PDF_ITEM_LINES
+        inv = InvoiceFactory(notes=None)
+        InvoiceItemFactory(invoice=inv, note='Color Pink')
+        InvoiceItemFactory(invoice=inv)
+        html = self._html(auth_client, inv)
+        assert 'Color Pink' in html
+        body = html.split('<tbody>')[1].split('</tbody>')[0]
+        assert body.count('<tr') == INVOICE_PDF_ITEM_LINES
+        assert 'หมายเหตุ: None' not in html and 'ค่าขนส่ง' not in html
+        assert 'โปรดแจ้งภายใน 7 วัน' in html and 'คูปองและอื่นๆ' in html
+
+    def test_abbreviated_title(self, auth_client):
+        inv = InvoiceFactory()
+        InvoiceItemFactory(invoice=inv)
+        assert 'doc-title abbr">ใบเสร็จรับเงิน / ใบกำกับภาษีอย่างย่อ' in self._html(auth_client, inv, abbr=True)
+
+
+@pytest.mark.django_db
+def test_invoice_form_has_no_shipping(auth_client):
+    from api.forms import InvoiceForm
+    assert 'shipping_cost' not in InvoiceForm().fields
+    assert 'id_shipping_cost' not in auth_client.get('/invoices/').content.decode()
+
+
+@pytest.mark.django_db
+def test_migration_zeroes_shipping():
+    import importlib
+    from decimal import Decimal
+    from django.apps import apps
+    mig = importlib.import_module('api.migrations.0041_zero_invoice_shipping')
+    inv = InvoiceFactory()
+    InvoiceItemFactory(invoice=inv, quantity=1, unit_price=Decimal('5150'))
+    type(inv).objects.filter(pk=inv.pk).update(shipping_cost=Decimal('270'), grand_total=Decimal('5420'))
+    mig.zero_shipping(apps, None)
+    inv.refresh_from_db()
+    assert inv.shipping_cost == 0 and inv.grand_total == Decimal('5150.00')
+    assert inv.tax_amount == Decimal('336.92')

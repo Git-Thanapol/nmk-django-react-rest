@@ -1579,6 +1579,8 @@ def report_dashboard_view(request):
     }
     return render(request, 'reports.html', context)
 
+INVOICE_PDF_ITEM_LINES = 16
+
 @login_required
 def invoice_pdf_view(request, pk):
     invoice = get_object_or_404(Invoice, pk=pk)
@@ -1590,11 +1592,15 @@ def invoice_pdf_view(request, pk):
     invoice.print_datetime = timezone.now()
     invoice.save(update_fields=['is_printed', 'print_datetime', 'status'])
 
+    items = list(invoice.invoice_items.select_related('product'))
+    used_lines = len(items) + sum(1 for it in items if it.note)
     context = {
         'invoice': invoice,
-        'items': invoice.invoice_items.all(),
+        'items': items,
         'company': invoice.company,
         'is_abbreviated': is_abbreviated,
+        # Pad to a fixed number of lines so the items box never changes size
+        'filler_rows': range(max(INVOICE_PDF_ITEM_LINES - used_lines, 0)),
     }
 
     html_string = render_to_string('pdf/invoice_print.html', context)
@@ -2256,10 +2262,6 @@ def _write_invoice_copy(ws, start_row, invoice, items, is_original, is_abbreviat
     _xl_set(ws, r, 8, float(invoice.discount_amount or 0), font=_xl_font(11), align=right,
             number_format='#,##0.00')
 
-    r += 1
-    _xl_set(ws, r, 6, "ค่าขนส่ง", font=_xl_font(11), align=right, merge_to_col=7)
-    _xl_set(ws, r, 8, float(invoice.shipping_cost or 0), font=_xl_font(11), align=right,
-            number_format='#,##0.00')
 
     r += 1
     vat_pct = int(invoice.tax_percent or 0)
@@ -2277,7 +2279,7 @@ def _write_invoice_copy(ws, start_row, invoice, items, is_original, is_abbreviat
     ws.cell(row=r, column=7).fill = gray
     totals_bottom = r
 
-    # Borders for totals table (right side cols F-H, all 5 rows)
+    # Borders for totals table (right side cols F-H, all 4 rows)
     for row in range(totals_top, totals_bottom + 1):
         for col in range(6, 9):
             ws.cell(row=row, column=col).border = Border(top=_THIN, bottom=_THIN, left=_THIN, right=_THIN)

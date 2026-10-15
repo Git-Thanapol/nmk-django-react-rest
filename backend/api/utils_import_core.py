@@ -72,12 +72,13 @@ def universal_invoice_import(header_df, items_df, company_id, user_id, platform_
             grand_total = clean_decimal(row.get('total_amount'))
             subtotal = clean_decimal(row.get('subtotal'))
             
-            # Logic: Discount vs Shipping
+            # Logic: Discount; shipping is not billed on sales (other expenses)
             diff = subtotal - grand_total
+            shipping = Decimal(0)
             if diff >= 0:
-                discount, shipping = diff, Decimal(0)
+                discount = diff
             else:
-                discount, shipping = Decimal(0), abs(diff)
+                discount, grand_total = Decimal(0), subtotal
 
             # Logic: Tax (Backwards 7%)
             tax_rate = Decimal('7.00')

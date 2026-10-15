@@ -261,7 +261,7 @@ class TestInvoiceCalculateTotals:
         inv.refresh_from_db()
         assert inv.subtotal == Decimal("1000.00")
 
-    def test_grand_total_with_shipping_tax_included(self):
+    def test_grand_total_ignores_shipping(self):
         inv = InvoiceFactory(
             tax_include=True, tax_percent=Decimal("7"),
             shipping_cost=Decimal("50"), discount_amount=Decimal("0"),
@@ -269,8 +269,8 @@ class TestInvoiceCalculateTotals:
         p = ProductFactory(company=inv.company)
         InvoiceItemFactory(invoice=inv, product=p, quantity=1, unit_price=Decimal("1000"))
         inv.refresh_from_db()
-        # When tax_include=True: grand_total = subtotal + shipping - discount
-        assert inv.grand_total == Decimal("1050.00")
+        # Shipping is no longer billed on sales (ticket #8)
+        assert inv.grand_total == Decimal("1000.00")
 
     def test_grand_total_with_discount(self):
         inv = InvoiceFactory(

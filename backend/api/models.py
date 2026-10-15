@@ -424,12 +424,11 @@ class Invoice(models.Model):
             # Forward Calc
             self.tax_amount = self.subtotal * (t_percent / Decimal(100))
 
-        # Logic for manual input
+        # Shipping is no longer billed on sales (tracked as other expenses)
         if self.tax_include:
-             # Subtotal acts as the base with tax, we just add shipping
-            self.grand_total = self.subtotal + self.shipping_cost - self.discount_amount
+            self.grand_total = self.subtotal - self.discount_amount
         else:
-            self.grand_total = self.subtotal + self.tax_amount + self.shipping_cost - self.discount_amount
+            self.grand_total = self.subtotal + self.tax_amount - self.discount_amount
             
         self.save()
     

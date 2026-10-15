@@ -219,7 +219,7 @@ class InvoiceForm(forms.ModelForm):
         model = Invoice
         fields = [
             'invoice_number', 'vendor', 'invoice_date', 'platform_name', 'company',
-            'status', 'tax_include', 'tax_percent', 'shipping_cost', 'notes', 
+            'status', 'tax_include', 'tax_percent', 'notes', 
             'tax_sender_date', 'tax_sequence_number', 'saleperson'
         ]
         widgets = {
@@ -231,7 +231,6 @@ class InvoiceForm(forms.ModelForm):
             
             'tax_include': forms.CheckboxInput(attrs={'class': 'form-check-input', 'id': 'id_tax_include'}),
             'tax_percent': forms.NumberInput(attrs={'class': 'form-control', 'id': 'id_tax_percent', 'step': '0.01'}),
-            'shipping_cost': forms.NumberInput(attrs={'class': 'form-control', 'id': 'id_shipping_cost', 'step': '0.01', 'value': '0.00'}),
             
             'notes': forms.Textarea(attrs={'class': 'form-control', 'rows': 2}),
             'tax_sequence_number': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'ระบุเลขที่ลำดับภาษี'}),
