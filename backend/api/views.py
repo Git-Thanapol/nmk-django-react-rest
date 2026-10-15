@@ -2197,16 +2197,23 @@ def _write_invoice_copy(ws, start_row, invoice, items, is_original, is_abbreviat
     ws.row_dimensions[r].height = 22
 
     r += 1
-    item_count = len(items)
-    rows_to_render = max(item_count, 5)
+    # Each item is one line, plus a note sub-row only when the note is filled
+    lines = []
+    for i, it in enumerate(items, 1):
+        lines.append((i, it))
+        if (it.note or '').strip():
+            lines.append((None, it.note.strip()))
+    rows_to_render = max(len(lines), 5)
     items_first_row = r
 
     for i in range(rows_to_render):
-        if i < item_count:
-            it = items[i]
+        if i < len(lines) and lines[i][0] is None:
+            _xl_set(ws, r, 3, lines[i][1], font=_xl_font(11), align=left, merge_to_col=4)
+        elif i < len(lines):
+            seq, it = lines[i]
             sku = (it.product.sku if it.product else it.sku) or "-"
             name = (it.product.name if it.product else it.item_name) or "-"
-            _xl_set(ws, r, 1, i + 1, font=_xl_font(11), align=center)
+            _xl_set(ws, r, 1, seq, font=_xl_font(11), align=center)
             _xl_set(ws, r, 2, sku, font=_xl_font(11), align=left)
             _xl_set(ws, r, 3, name, font=_xl_font(11), align=left, merge_to_col=4)
             _xl_set(ws, r, 5, it.quantity, font=_xl_font(11), align=center)

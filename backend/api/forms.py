@@ -289,8 +289,9 @@ class InvoiceItemForm(forms.ModelForm):
 
     class Meta:
         model = InvoiceItem
-        fields = ['product', 'purchase_item', 'quantity', 'unit_price']
+        fields = ['product', 'purchase_item', 'quantity', 'unit_price', 'note']
         widgets = {
+            'note': forms.TextInput(attrs={'class': 'form-control form-control-sm item-note', 'placeholder': 'ข้อความย่อย (ไม่บังคับ) เช่น Color Pink', 'maxlength': '255'}),
             'quantity': forms.NumberInput(attrs={'class': 'form-control qty', 'min': '1'}),
             'unit_price': forms.NumberInput(attrs={'class': 'form-control price', 'step': '0.01'}),
         }

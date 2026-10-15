@@ -458,6 +458,8 @@ class InvoiceItem(models.Model):
 
     sku = models.CharField(max_length=255, blank=True)  # Store platform SKU/name for reference
     item_name = models.TextField(blank=True)    
+    # One-line sub-row under the item (e.g. "Color Pink"); not printed when blank
+    note = models.CharField(max_length=255, blank=True, default='', verbose_name="ข้อความย่อย")
     quantity = models.PositiveIntegerField(validators=[MinValueValidator(1)])
     unit_price = models.DecimalField(max_digits=10, decimal_places=2)
     total_price = models.DecimalField(max_digits=12, decimal_places=2, editable=False)

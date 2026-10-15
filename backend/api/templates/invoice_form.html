@@ -215,6 +215,10 @@
                                     <button type="button" class="btn btn-sm btn-outline-danger remove-row border-0"><i class="bi bi-trash"></i></button>
                                 </td>
                             </tr>
+                            <tr class="note-row">
+                                <td class="text-end text-secondary small align-middle"><i class="bi bi-arrow-return-right"></i></td>
+                                <td colspan="8">{{ item_form.note }}</td>
+                            </tr>
                             {% endfor %}
                         </tbody>
                     </table>
@@ -454,6 +458,10 @@
             <button type="button" class="btn btn-sm btn-outline-danger remove-row border-0"><i class="bi bi-trash"></i></button>
         </td>
     </tr>
+    <tr id="empty-note-template" class="note-row">
+        <td class="text-end text-secondary small align-middle"><i class="bi bi-arrow-return-right"></i></td>
+        <td colspan="8">{{ formset.empty_form.note }}</td>
+    </tr>
 </table>
 
 <script>
@@ -550,6 +558,10 @@ document.addEventListener('DOMContentLoaded', function() {
         emptyRow.innerHTML = emptyRow.innerHTML.replace(/__prefix__/g, formIdx);
         emptyRow.removeAttribute('id'); emptyRow.classList.add('item-row');
         tableBody.appendChild(emptyRow);
+        const noteRow = document.getElementById('empty-note-template').cloneNode(true);
+        noteRow.innerHTML = noteRow.innerHTML.replace(/__prefix__/g, formIdx);
+        noteRow.removeAttribute('id');
+        tableBody.appendChild(noteRow);
         totalForms.value = parseInt(formIdx) + 1;
         filterBatches(emptyRow);
     });
@@ -557,9 +569,10 @@ document.addEventListener('DOMContentLoaded', function() {
     tableBody.addEventListener('click', function(e) {
         if (e.target.closest('.remove-row')) {
             const row = e.target.closest('tr');
+            const noteRow = row.nextElementSibling && row.nextElementSibling.classList.contains('note-row') ? row.nextElementSibling : null;
             const deleteBox = row.querySelector('input[name$="-DELETE"]');
-            if (deleteBox) { deleteBox.checked = true; row.style.display = 'none'; row.classList.remove('item-row'); } 
-            else { row.remove(); }
+            if (deleteBox) { deleteBox.checked = true; row.style.display = 'none'; row.classList.remove('item-row'); if (noteRow) noteRow.style.display = 'none'; }
+            else { row.remove(); if (noteRow) noteRow.remove(); }
             calculateAll();
         }
     });
