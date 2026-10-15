@@ -38,8 +38,8 @@
 
         /* --- LAYOUT FIX: Flexbox for Sticky Footer without Overlap --- */
         .page-container {
-            display: flex;
-            flex-direction: column;
+            /* Block, not flex: flex grew the page to fit nowrap text and pushed it past A4 */
+            display: block;
             
             /* Ensure at least full page height so footer sits at bottom */
             min-height: 265mm; /* Slightly less than A4 (297mm) - Margins to avoid forced break */
@@ -60,7 +60,7 @@
         /* Signature Section - Natural Flow (No Absolute) */
         .signature-section {
             flex: 0 0 auto; /* Don't shrink */
-            margin-top: 30px; /* Safe distance from content */
+            margin-top: 8px; /* Safe distance from content */
             width: 100%;
         }
 
@@ -86,7 +86,7 @@
         .header-table td { padding: 0; }
         .company-name { font-size: 16px; font-weight: bold; }
         .doc-title { font-size: 20px; font-weight: bold; white-space: nowrap; }
-        .doc-title.abbr { font-size: 19px; }
+        .doc-title.abbr { font-size: 16px; }
         .header-table { table-layout: fixed; }
 
         /* Info Boxes */
@@ -111,7 +111,7 @@
         .items-table td {
             border-left: 1px solid #000;
             border-right: 1px solid #000;
-            height: 6mm;
+            height: 4.9mm;
             padding: 0 6px;
             vertical-align: middle;
             white-space: nowrap;
@@ -120,8 +120,9 @@
         }
         .items-table td.note { color: #444; padding-left: 16px; }
 
-        .remark { font-size: 11px; margin-top: 6px; line-height: 1.7; }
-        .pay-line { padding-left: 52px; }
+        .remark { font-size: 11px; margin-top: 6px; }
+        .remark td { padding: 1px 0; white-space: nowrap; vertical-align: bottom; }
+        .remark td.dots { width: 100%; border-bottom: 1px dotted #000; }
         .chk { display: inline-block; width: 9px; height: 9px; border: 1px solid #000; margin-right: 4px; vertical-align: -1px; }
         .items-table tr:last-child td {
             border-bottom: 1px solid #000;
@@ -134,6 +135,7 @@
             padding: 8px;
             margin-bottom: 10px;
         }
+        .totals-table td.text-right:first-child { white-space: nowrap; }
         .totals-table td {
             border: 1px solid #000;
             padding: 4px;
@@ -146,8 +148,8 @@
             border-radius: 4px;
             text-align: center;
             vertical-align: bottom;
-            height: 80px;
-            padding-bottom: 10px;
+            height: 46px;
+            padding-bottom: 3px;
             width: 25%;
         }
         .sig-header {
@@ -155,8 +157,8 @@
             border-bottom: 1px solid #000;
             font-weight: bold;
             display: block;
-            padding: 4px;
-            margin-bottom: 40px; 
+            padding: 2px;
+            margin-bottom: 18px;
         }
         
         /* Inner Tables */
@@ -333,25 +335,27 @@
                 </tbody>
             </table>
 
-            <table>
+            <table style="table-layout: fixed;">
+                <colgroup><col style="width: 64%"><col style="width: 36%"></colgroup>
                 <tr>
-                    <td width="65%" style="padding-right: 10px;">
+                    <td style="padding-right: 10px;">
                         <div class="baht-box">
                             <strong>ยอดเงินสุทธิ </strong> ({{ invoice.grand_total|bahttext }})
                         </div>
-                        <div class="remark">
-                            ถ้าข้อมูลไม่ถูกต้อง โปรดแจ้งภายใน 7 วัน หลังได้รับบิล มิฉะนั้นจะถือว่าสมบูรณ์<br>
-                            ชำระโดย : <span class="chk"></span>เงินสด .....................................<br>
-                            <span class="pay-line"><span class="chk"></span>เงินโอน .....................................</span><br>
-                            <span class="pay-line"><span class="chk"></span>คูปองและอื่นๆ .....................................</span>
-                        </div>
+                        <div class="remark">ถ้าข้อมูลไม่ถูกต้อง โปรดแจ้งภายใน 7 วัน หลังได้รับบิล มิฉะนั้นจะถือว่าสมบูรณ์</div>
+                        <!-- Dotted fill cells all end at the same right edge -->
+                        <table class="remark" style="margin: 0;">
+                            <tr><td style="padding-right: 6px;">ชำระโดย :</td><td><span class="chk"></span>เงินสด&nbsp;</td><td class="dots"></td></tr>
+                            <tr><td></td><td><span class="chk"></span>เงินโอน&nbsp;</td><td class="dots"></td></tr>
+                            <tr><td></td><td><span class="chk"></span>คูปองและอื่นๆ&nbsp;</td><td class="dots"></td></tr>
+                        </table>
                         {% if invoice.notes %}
                         <div style="font-size: 10px; color: red;">
                             หมายเหตุ: {{ invoice.notes }}
                         </div>
                         {% endif %}
                     </td>
-                    <td width="35%">
+                    <td>
                         <table class="totals-table">
                             <tr>
                                 <td class="text-right">รวมเป็นเงิน</td>
@@ -379,25 +383,21 @@
                 <tr>
                     <td>
                         <div class="sig-header">ผู้ส่งสินค้า</div>
-                        <div style="height: 45px;"><img src="https://via.placeholder.com/100x40.png?text=Stamp" style="max-height: 40px;" alt="Stamp Placeholder"></div>
                         __________________<br>
                         วันที่ ..../..../....
                     </td>
                     <td>
                         <div class="sig-header">ผู้รับสินค้า</div>
-                        <div style="height: 45px;"></div>
                         __________________<br>
                         วันที่ ..../..../....
                     </td>
                     <td>
                         <div class="sig-header">ผู้ตรวจสอบ</div>
-                        <div style="height: 45px;"></div>
                         __________________<br>
                         วันที่ ..../..../....
                     </td>
                     <td>
                         <div class="sig-header">ผู้อนุมัติ</div>
-                        <div style="height: 45px;"><img src="https://via.placeholder.com/100x40.png?text=Signature" style="max-height: 40px;" alt="Signature Placeholder"></div>
                         __________________<br>
                         วันที่ ..../..../....
                     </td>
