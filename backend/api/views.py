@@ -1579,7 +1579,7 @@ def report_dashboard_view(request):
     }
     return render(request, 'reports.html', context)
 
-INVOICE_PDF_ITEM_LINES = 24
+INVOICE_PDF_ITEM_LINES = 28
 
 @login_required
 def invoice_pdf_view(request, pk):
