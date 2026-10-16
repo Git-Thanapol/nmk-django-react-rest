@@ -284,3 +284,17 @@ class TestSalesTaxPdf:
         assert ctx['total_vat'] == Decimal('2170.00') - Decimal('70.00')
         html = loader.render_to_string('pdf/sales_tax_report.html', ctx)
         assert '-1,000.00' in html and '1,000.00-' not in html and '- ต่อ -' in html
+
+
+def test_english_labels():
+    from api.templatetags.report_tags import to_english
+    assert to_english('ใบเสนอราคา') == 'QUOTATION'
+    assert to_english('ใบเสร็จรับเงิน / ใบกำกับภาษีอย่างย่อ') == 'RECEIPT / ABBREVIATED TAX INVOICE'
+    assert to_english('ภาษีมูลค่าเพิ่ม 7%') == 'VAT 7%'
+    assert to_english('ตามใบกำกับเลขที่') == 'Ref. Tax Invoice No.'
+    from api.views import OFFER_SIGNATURES, SALE_SIGNATURES, CREDIT_NOTE_SIGNATURES, _doc_info_rows
+    for label in OFFER_SIGNATURES + SALE_SIGNATURES + CREDIT_NOTE_SIGNATURES:
+        assert to_english(label), label
+    for t, _ in Invoice.DOC_TYPE_CHOICES:
+        for label, _v in _doc_info_rows(Invoice(doc_type=t, invoice_number='X')):
+            assert to_english(label), label

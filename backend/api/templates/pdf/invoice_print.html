@@ -20,7 +20,7 @@
             margin: 1cm;
             
             @bottom-center {
-                content: "หน้า " counter(page) " / " counter(pages);
+                content: "หน้า / Page " counter(page) " / " counter(pages);
                 font-family: 'Sarabun';
                 font-size: 10px;
             }
@@ -90,12 +90,12 @@
         .header-table { table-layout: fixed; }
 
         /* Info Boxes */
-        /* Fixed height: 5 compact rows fit, so the page never grows */
+        /* Fixed height: 5 compact Thai + English rows fit, so the page never grows */
         .box-container {
             border: 1px solid #000;
             border-radius: 4px;
-            padding: 6px 10px;
-            height: 100px;
+            padding: 5px 10px;
+            height: 128px;
             overflow: hidden;
         }
         .info-row { margin-bottom: 4px; }
@@ -113,7 +113,8 @@
         .items-table td {
             border-left: 1px solid #000;
             border-right: 1px solid #000;
-            height: 4.9mm;
+            height: 4.4mm;
+            line-height: 1.2;
             padding: 0 6px;
             vertical-align: middle;
             white-space: nowrap;
@@ -122,8 +123,8 @@
         }
         .items-table td.note { color: #444; padding-left: 16px; }
 
-        .remark { font-size: 11px; margin-top: 6px; }
-        .remark td { padding: 1px 0; white-space: nowrap; vertical-align: bottom; }
+        .remark { font-size: 11px; margin-top: 4px; line-height: 1.25; }
+        .remark td { padding: 0; white-space: nowrap; vertical-align: bottom; }
         .remark td.dots { width: 100%; border-bottom: 1px dotted #000; }
         .chk { display: inline-block; width: 9px; height: 9px; border: 1px solid #000; margin-right: 4px; vertical-align: -1px; }
         .items-table tr:last-child td {
@@ -140,7 +141,8 @@
         .totals-table td.text-right:first-child { white-space: nowrap; }
         .totals-table td {
             border: 1px solid #000;
-            padding: 2px 4px;
+            padding: 1px 4px;
+            line-height: 1.2;
         }
         .totals-bg { background-color: #f0f0f0; font-weight: bold; }
 
@@ -159,14 +161,19 @@
             border-bottom: 1px solid #000;
             font-weight: bold;
             display: block;
-            padding: 2px;
-            margin-bottom: 18px;
+            padding: 1px 2px;
+            line-height: 1.2;
+            margin-bottom: 12px;
         }
         
         /* Inner Tables */
         .inner-box-table { width: 100%; border: none; margin: 0; }
         .inner-box-table td { border: none; padding: 0 2px; vertical-align: top; line-height: 1.3; }
         .inner-label-col { width: 110px; font-weight: bold; white-space: nowrap; }
+
+        /* English line under each Thai label (ticket #12) */
+        .en { display: block; font-size: 8px; line-height: 1.05; font-weight: normal; color: #333; }
+        .doc-title-en { font-size: 12px; font-weight: bold; white-space: nowrap; }
     </style>
 </head>
 <body>
@@ -181,11 +188,12 @@
                     <td style="width: 55%">
                         <div class="company-name">{{ company.name|default:"-" }}</div>
                         <div>{{ company.address|default:"-"|linebreaksbr }}</div>
-                        <div>โทรศัพท์: {{ company.phone|default:"-" }}</div>
-                        <div>หมายเลขประจำตัวผู้เสียภาษี: {{ company.tax_id|default:"-" }} / สำนักงานใหญ่</div>
+                        <div>โทรศัพท์ / Tel.: {{ company.phone|default:"-" }}</div>
+                        <div>เลขประจำตัวผู้เสียภาษี / Tax ID: {{ company.tax_id|default:"-" }} / สำนักงานใหญ่ (Head Office)</div>
                     </td>
                     <td class="text-right" style="width: 45%; white-space: nowrap;">
                         <div class="doc-title{% if title_small %} abbr{% endif %}">{{ doc_title }}</div>
+                        <div class="doc-title-en">{{ doc_title|en }}</div>
                         <div style="font-size: 14px; margin-top: 5px;">
                             {% if forloop.first %}
                                 ต้นฉบับ / Original
@@ -209,7 +217,7 @@
                                 {% for row in party_rows %}
                                 <tr>
                                     {% for label, value in row %}
-                                    <td class="inner-label-col" style="width: 80px;">{{ label }}:</td>
+                                    <td class="inner-label-col" style="width: 80px;">{{ label }}:<span class="en">{{ label|en }}</span></td>
                                     <td {% if row|length == 1 %}colspan="3"{% endif %}>{{ value|default:"-"|linebreaksbr }}</td>
                                     {% endfor %}
                                 </tr>
@@ -218,7 +226,7 @@
                             {% else %}
                             <table class="inner-box-table">
                                 <tr>
-                                    <td class="inner-label-col" style="width: 80px;">รหัสลูกค้า:</td>
+                                    <td class="inner-label-col" style="width: 80px;">รหัสลูกค้า:<span class="en">{{ "รหัสลูกค้า"|en }}</span></td>
                                     <td>
                                         {% if  invoice.vendor.company %}
                                             {{ invoice.vendor.company|default:"-" }}
@@ -228,7 +236,7 @@
                                     </td>
                                 </tr>
                                 <tr>
-                                    <td class="inner-label-col" style="width: 80px;">นามลูกค้า:</td>
+                                    <td class="inner-label-col" style="width: 80px;">นามลูกค้า:<span class="en">{{ "นามลูกค้า"|en }}</span></td>
                                     <td>
                                         {% if  invoice.vendor.name %}
                                             {{ invoice.vendor.name|default:"-" }}
@@ -238,7 +246,7 @@
                                     </td>
                                 </tr>
                                 <tr>
-                                    <td class="inner-label-col" style="width: 80px;">ที่อยู่:</td>
+                                    <td class="inner-label-col" style="width: 80px;">ที่อยู่:<span class="en">{{ "ที่อยู่"|en }}</span></td>
                                     <td>
                                         {% if  invoice.vendor.address %}
                                             {{ invoice.vendor.address|default:"-"|linebreaksbr }}
@@ -248,7 +256,7 @@
                                     </td>
                                 </tr>
                                 <tr>
-                                    <td class="inner-label-col" style="width: 80px;">เลขผู้เสียภาษี:</td>
+                                    <td class="inner-label-col" style="width: 80px;">เลขผู้เสียภาษี:<span class="en">{{ "เลขผู้เสียภาษี"|en }}</span></td>
                                     <td>
                                         {% if  invoice.vendor.tax_id %}
                                             {{ invoice.vendor.tax_id|default:"-" }}
@@ -276,7 +284,7 @@
                             <table class="inner-box-table">
                                 {% for label, value in info_rows %}
                                 <tr>
-                                    <td class="inner-label-col">{{ label }}:</td>
+                                    <td class="inner-label-col">{{ label }}:<span class="en">{{ label|en }}</span></td>
                                     <td>{{ value }}</td>
                                 </tr>
                                 {% endfor %}
@@ -293,13 +301,13 @@
                 </colgroup>
                 <thead>
                     <tr>
-                        <th>#</th>
-                        <th>รหัสสินค้า</th>
-                        <th>รายการ</th>
-                        <th>จำนวน</th>
-                        <th>หน่วยละ</th>
-                        <th>ส่วนลด</th>
-                        <th>จำนวนเงิน</th>
+                        <th>ลำดับ<span class="en">No.</span></th>
+                        <th>รหัสสินค้า<span class="en">{{ "รหัสสินค้า"|en }}</span></th>
+                        <th>รายการ<span class="en">{{ "รายการ"|en }}</span></th>
+                        <th>จำนวน<span class="en">{{ "จำนวน"|en }}</span></th>
+                        <th>หน่วยละ<span class="en">{{ "หน่วยละ"|en }}</span></th>
+                        <th>ส่วนลด<span class="en">{{ "ส่วนลด"|en }}</span></th>
+                        <th>จำนวนเงิน<span class="en">{{ "จำนวนเงิน"|en }}</span></th>
                     </tr>
                 </thead>
                 <tbody>
@@ -333,20 +341,20 @@
                 <tr>
                     <td style="padding-right: 10px;">
                         <div class="baht-box">
-                            <strong>ยอดเงินสุทธิ </strong> ({{ net_total|bahttext }})
+                            <strong>ยอดเงินสุทธิ </strong> ({{ net_total|bahttext }})<span class="en">Net Total (in words)</span>
                         </div>
-                        <div class="remark">ถ้าข้อมูลไม่ถูกต้อง โปรดแจ้งภายใน 7 วัน หลังได้รับบิล มิฉะนั้นจะถือว่าสมบูรณ์</div>
+                        <div class="remark">ถ้าข้อมูลไม่ถูกต้อง โปรดแจ้งภายใน 7 วัน หลังได้รับบิล มิฉะนั้นจะถือว่าสมบูรณ์<span class="en">{{ "ถ้าข้อมูลไม่ถูกต้อง โปรดแจ้งภายใน 7 วัน หลังได้รับบิล มิฉะนั้นจะถือว่าสมบูรณ์"|en }}</span></div>
                         {% if show_payment %}
                         <!-- Dotted fill cells all end at the same right edge -->
                         <table class="remark" style="margin: 0;">
-                            <tr><td style="padding-right: 6px;">ชำระโดย :</td><td><span class="chk"></span>เงินสด&nbsp;</td><td class="dots"></td></tr>
-                            <tr><td></td><td><span class="chk"></span>เงินโอน&nbsp;</td><td class="dots"></td></tr>
-                            <tr><td></td><td><span class="chk"></span>คูปองและอื่นๆ&nbsp;</td><td class="dots"></td></tr>
+                            <tr><td style="padding-right: 6px;">ชำระโดย :<span class="en">Paid by</span></td><td><span class="chk"></span>เงินสด&nbsp;<span class="en" style="padding-left: 13px;">Cash</span></td><td class="dots"></td></tr>
+                            <tr><td></td><td><span class="chk"></span>เงินโอน&nbsp;<span class="en" style="padding-left: 13px;">Transfer</span></td><td class="dots"></td></tr>
+                            <tr><td></td><td><span class="chk"></span>คูปองและอื่นๆ&nbsp;<span class="en" style="padding-left: 13px;">Coupon / Others</span></td><td class="dots"></td></tr>
                         </table>
                         {% endif %}
                         {% if remark_note %}
                         <div style="font-size: 10px; color: red;">
-                            หมายเหตุ: {{ remark_note }}
+                            หมายเหตุ / Remark: {{ remark_note }}
                         </div>
                         {% endif %}
                     </td>
@@ -354,12 +362,12 @@
                         <table class="totals-table">
                             {% for label, value in totals_rows %}
                             <tr>
-                                <td class="text-right">{{ label }}</td>
+                                <td class="text-right">{{ label }}<span class="en">{{ label|en }}</span></td>
                                 <td class="text-right">{{ value|floatformat:2|intcomma }}</td>
                             </tr>
                             {% endfor %}
                             <tr class="totals-bg">
-                                <td class="text-right">ยอดเงินสุทธิ</td>
+                                <td class="text-right">ยอดเงินสุทธิ<span class="en">Net Total</span></td>
                                 <td class="text-right">{{ net_total|floatformat:2|intcomma }}</td>
                             </tr>
                         </table>
@@ -372,9 +380,9 @@
                 <tr>
                     {% for label in sig_labels %}
                     <td>
-                        <div class="sig-header">{{ label }}</div>
+                        <div class="sig-header">{{ label }}<span class="en">{{ label|en }}</span></div>
                         __________________<br>
-                        วันที่ ..../..../....
+                        วันที่ / Date ..../..../....
                     </td>
                     {% endfor %}
                 </tr>
