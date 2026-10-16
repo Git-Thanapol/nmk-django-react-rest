@@ -82,16 +82,16 @@
                 <td class="c">{{ r.tax_id }}</td>
                 <td class="c">{% if not r.branch %}X{% endif %}</td>
                 <td class="c">{{ r.branch }}</td>
-                <td class="r">{{ r.value_abs|floatformat:2|intcomma }}{% if r.value < 0 %}-{% endif %}</td>
-                <td class="r">{{ r.vat_abs|floatformat:2|intcomma }}{% if r.vat < 0 %}-{% endif %}</td>
+                <td class="r">{% if r.value < 0 %}-{% endif %}{{ r.value_abs|floatformat:2|intcomma }}</td>
+                <td class="r">{% if r.vat < 0 %}-{% endif %}{{ r.vat_abs|floatformat:2|intcomma }}</td>
             </tr>
             {% endfor %}
         </tbody>
         {% if forloop.last %}
         <tr class="total">
             <td colspan="6" class="r" style="font-weight: bold">รวมทั้งสิ้น {{ row_count|intcomma }} รายการ</td>
-            <td class="r box">{{ total_value_abs|floatformat:2|intcomma }}{% if total_value < 0 %}-{% endif %}</td>
-            <td class="r box">{{ total_vat_abs|floatformat:2|intcomma }}{% if total_vat < 0 %}-{% endif %}</td>
+            <td class="r box">{% if total_value < 0 %}-{% endif %}{{ total_value_abs|floatformat:2|intcomma }}</td>
+            <td class="r box">{% if total_vat < 0 %}-{% endif %}{{ total_vat_abs|floatformat:2|intcomma }}</td>
         </tr>
         {% endif %}
     </table>

@@ -283,4 +283,4 @@ class TestSalesTaxPdf:
         assert ctx['pages'][0][0]['branch'] == '00002'
         assert ctx['total_vat'] == Decimal('2170.00') - Decimal('70.00')
         html = loader.render_to_string('pdf/sales_tax_report.html', ctx)
-        assert '1,000.00-' in html and '- ต่อ -' in html
+        assert '-1,000.00' in html and '1,000.00-' not in html and '- ต่อ -' in html
