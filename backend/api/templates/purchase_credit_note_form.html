@@ -38,7 +38,7 @@
 
     {% if po %}
     <!-- Step 2: credit note details and returned items -->
-    <form method="POST">
+    <form method="POST" enctype="multipart/form-data">
         {% csrf_token %}
         <input type="hidden" name="purchase_order" value="{{ po.pk }}">
 
@@ -77,6 +77,10 @@
                     <div class="col-md-6">
                         <label class="form-label text-secondary small">หมายเหตุ</label>
                         {{ form.notes }}
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label text-secondary small">ไฟล์แนบ (เอกสารภายนอก เช่น ใบลดหนี้/ใบรับคืนจากผู้ขาย)</label>
+                        <input type="file" name="attachments" class="form-control" multiple>
                     </div>
                 </div>
             </div>

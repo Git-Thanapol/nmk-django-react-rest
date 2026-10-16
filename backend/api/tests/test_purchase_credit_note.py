@@ -211,3 +211,37 @@ def test_pdf_import_vendor_per_branch(company):
     br = find_or_create_vendor(company, 'Power Buy สาขา 55', '0105539004352', '00055')
     assert br != hq and br.branch_number == '00055'
     assert find_or_create_vendor(company, 'x', '0105539004352', '00055') == br
+
+
+@pytest.mark.django_db
+class TestCreditNoteAttachmentsAndLayout:
+    def test_attach_on_create_upload_and_delete(self, auth_client, batch, settings, tmp_path):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        settings.MEDIA_ROOT = str(tmp_path)
+        data = _post(batch, 1)
+        data['attachments'] = SimpleUploadedFile('vendor_cn.pdf', b'%PDF-1.4 x', content_type='application/pdf')
+        auth_client.post('/purchases/credit-notes/new/', data)
+        cn = PurchaseCreditNote.objects.get()
+        assert cn.attachments.count() == 1
+
+        auth_client.post(f'/purchases/credit-notes/{cn.pk}/', {
+            'action': 'upload', 'attachments': SimpleUploadedFile('scan.jpg', b'jpg', content_type='image/jpeg')})
+        assert cn.attachments.count() == 2
+        assert 'scan' in auth_client.get(f'/purchases/credit-notes/{cn.pk}/').content.decode()
+
+        att = cn.attachments.first()
+        auth_client.post(f'/purchases/credit-notes/{cn.pk}/', {'action': 'delete_attachment', 'attachment_id': att.pk})
+        assert cn.attachments.count() == 1
+
+    def test_pdf_uses_sales_credit_note_layout(self, auth_client, batch):
+        from unittest import mock
+        auth_client.post('/purchases/credit-notes/new/', _post(batch, 1))
+        cn = PurchaseCreditNote.objects.get()
+        with mock.patch('api.views.render_to_string', return_value='<p></p>') as rts:
+            auth_client.get(f'/purchases/credit-notes/{cn.pk}/pdf/')
+        template, ctx = rts.call_args[0]
+        assert template == 'pdf/invoice_print.html'
+        assert ctx['sig_labels'][0] == 'ผู้ส่งคืนสินค้า'
+        assert ctx['info_rows'][2] == ('ตามใบกำกับเลขที่', 'INV-001')
+        assert ctx['party_rows'][1][0] == ('นามลูกค้า', batch.purchase_order.vendor.name)
+        assert ctx['party_rows'][3][0][1] == 'คืนสินค้าชำรุด'

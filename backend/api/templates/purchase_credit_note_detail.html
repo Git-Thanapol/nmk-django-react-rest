@@ -61,6 +61,34 @@
         </div>
     </div>
 
+    <div class="card rounded-xl mb-4 shadow-sm">
+        <div class="card-header bg-transparent border-secondary py-3">
+            <h6 class="mb-0 text-white"><i class="bi bi-paperclip me-2"></i>ไฟล์แนบ (เอกสารภายนอก)</h6>
+        </div>
+        <div class="card-body">
+            {% for att in attachments %}
+            <div class="d-flex align-items-center gap-2 mb-2 small">
+                <a href="{{ att.file.url }}" target="_blank" class="text-info"><i class="bi bi-file-earmark me-1"></i>{{ att.file.name|slice:"32:" }}</a>
+                <span class="text-secondary">{{ att.uploaded_at|date:"d/m/Y H:i" }}</span>
+                <form method="POST" class="ms-auto" onsubmit="return confirm('ลบไฟล์นี้?')">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="delete_attachment">
+                    <input type="hidden" name="attachment_id" value="{{ att.pk }}">
+                    <button type="submit" class="btn btn-sm btn-ghost text-danger"><i class="bi bi-trash"></i></button>
+                </form>
+            </div>
+            {% empty %}
+            <p class="text-secondary small mb-2">ยังไม่มีไฟล์แนบ</p>
+            {% endfor %}
+            <form method="POST" enctype="multipart/form-data" class="d-flex gap-2 mt-3">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="upload">
+                <input type="file" name="attachments" class="form-control form-control-sm" multiple required>
+                <button type="submit" class="btn btn-sm btn-outline-info text-nowrap"><i class="bi bi-upload me-1"></i>อัพโหลด</button>
+            </form>
+        </div>
+    </div>
+
     <div class="d-flex justify-content-between mb-4">
         <a href="{% url 'purchase_credit_note_list' %}" class="btn btn-ghost px-4">ย้อนกลับ</a>
         {% if cn.status == 'ISSUED' %}

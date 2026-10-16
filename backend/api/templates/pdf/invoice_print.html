@@ -179,10 +179,10 @@
             <table class="header-table">
                 <tr>
                     <td style="width: 55%">
-                        <div class="company-name">{{ invoice.company.name|default:"-" }}</div>
-                        <div>{{ invoice.company.address|default:"-"|linebreaksbr }}</div>
-                        <div>โทรศัพท์: {{ invoice.company.phone|default:"-" }}</div>
-                        <div>หมายเลขประจำตัวผู้เสียภาษี: {{ invoice.company.tax_id|default:"-" }} / สำนักงานใหญ่</div>
+                        <div class="company-name">{{ company.name|default:"-" }}</div>
+                        <div>{{ company.address|default:"-"|linebreaksbr }}</div>
+                        <div>โทรศัพท์: {{ company.phone|default:"-" }}</div>
+                        <div>หมายเลขประจำตัวผู้เสียภาษี: {{ company.tax_id|default:"-" }} / สำนักงานใหญ่</div>
                     </td>
                     <td class="text-right" style="width: 45%; white-space: nowrap;">
                         <div class="doc-title{% if title_small %} abbr{% endif %}">{{ doc_title }}</div>
@@ -203,6 +203,19 @@
                 <tr>
                     <td width="50%" style="padding: 0 5px 0 0;">
                         <div class="box-container">
+                            {% if party_rows %}
+                            <!-- Rows of one or two (label, value) pairs, e.g. the purchase credit note's vendor -->
+                            <table class="inner-box-table">
+                                {% for row in party_rows %}
+                                <tr>
+                                    {% for label, value in row %}
+                                    <td class="inner-label-col" style="width: 80px;">{{ label }}:</td>
+                                    <td {% if row|length == 1 %}colspan="3"{% endif %}>{{ value|default:"-"|linebreaksbr }}</td>
+                                    {% endfor %}
+                                </tr>
+                                {% endfor %}
+                            </table>
+                            {% else %}
                             <table class="inner-box-table">
                                 <tr>
                                     <td class="inner-label-col" style="width: 80px;">รหัสลูกค้า:</td>
@@ -255,6 +268,7 @@
                                     </td>
                                 </tr> {% endcomment %}
                             </table>
+                            {% endif %}
                         </div>
                     </td>
                     <td width="50%" style="padding: 0 0 0 5px;">

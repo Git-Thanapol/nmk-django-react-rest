@@ -42,6 +42,7 @@ from .models import (
     PurchaseAttachment,
     PurchaseCreditNote,
     PurchaseCreditNoteItem,
+    PurchaseCreditNoteAttachment,
     SalesCreditNote,
     SalesCreditNoteItem,
     Transaction,
@@ -1495,6 +1496,8 @@ def purchase_credit_note_create_view(request):
                         # .update() bypasses PurchaseItem.save(), which recalculates the PO
                         PurchaseItem.objects.filter(pk=item.pk).update(remaining_quantity=F('remaining_quantity') - qty)
                     cn.calculate_totals()
+                    for f in request.FILES.getlist('attachments'):
+                        PurchaseCreditNoteAttachment.objects.create(credit_note=cn, file=f)
                     credited = sum(c.total_amount for c in po.credit_notes.filter(status='ISSUED'))
                     if credited > po.total_amount:
                         transaction.set_rollback(True)
@@ -1530,6 +1533,20 @@ def purchase_credit_note_create_view(request):
 def purchase_credit_note_detail_view(request, pk):
     cn = get_object_or_404(PurchaseCreditNote.objects.select_related('purchase_order__vendor', 'company'), pk=pk)
 
+    if request.method == 'POST' and request.POST.get('action') == 'upload':
+        files = request.FILES.getlist('attachments')
+        for f in files:
+            PurchaseCreditNoteAttachment.objects.create(credit_note=cn, file=f)
+        messages.success(request, f"เพิ่มไฟล์แนบ {len(files)} ไฟล์เรียบร้อย") if files else messages.error(request, "กรุณาเลือกไฟล์")
+        return redirect('purchase_credit_note_detail', pk=cn.pk)
+
+    if request.method == 'POST' and request.POST.get('action') == 'delete_attachment':
+        att = get_object_or_404(PurchaseCreditNoteAttachment, pk=request.POST.get('attachment_id'), credit_note=cn)
+        att.file.delete(save=False)
+        att.delete()
+        messages.success(request, "ลบไฟล์แนบเรียบร้อย")
+        return redirect('purchase_credit_note_detail', pk=cn.pk)
+
     if request.method == 'POST' and request.POST.get('action') == 'cancel':
         if cn.status == 'CANCELLED':
             messages.error(request, "ใบลดหนี้นี้ถูกยกเลิกไปแล้ว")
@@ -1545,19 +1562,49 @@ def purchase_credit_note_detail_view(request, pk):
             messages.success(request, "ยกเลิกใบลดหนี้เรียบร้อย — คืนสต็อกกลับแล้ว")
         return redirect('purchase_credit_note_detail', pk=cn.pk)
 
-    return render(request, 'purchase_credit_note_detail.html', {'cn': cn, 'items': cn.items.select_related('product')})
+    return render(request, 'purchase_credit_note_detail.html', {
+        'cn': cn, 'items': cn.items.select_related('product'), 'attachments': cn.attachments.all()})
 
 
 @login_required
 def purchase_credit_note_pdf_view(request, pk):
+    """Same layout as the sales credit note; the party box shows the vendor (ticket #10)."""
     cn = get_object_or_404(PurchaseCreditNote.objects.select_related('purchase_order__vendor', 'company'), pk=pk)
-    html_string = render_to_string('pdf/purchase_credit_note_print.html', {
-        'cn': cn,
-        'po': cn.purchase_order,
-        'items': cn.items.select_related('product'),
-        'correct_value': cn.original_pre_vat - cn.pre_vat_amount,
-    })
-    pdf_file = weasyprint.HTML(string=html_string, base_url=request.build_absolute_uri('/')).write_pdf()
+    po = cn.purchase_order
+    vendor = po.vendor
+    lines = [{
+        'code': ln.product.sku or '-', 'name': ln.product.name, 'note': '',
+        'qty': ln.quantity, 'price': ln.unit_cost, 'total': ln.total_price,
+    } for ln in cn.items.select_related('product').order_by('id')]
+    context = {
+        'company': cn.company,
+        'doc_title': 'ใบลดหนี้ / ใบกำกับภาษี',
+        'title_small': False,
+        # Vendors have no code in the system yet, so รหัสลูกค้า stays blank
+        'party_rows': [
+            [('รหัสลูกค้า', ''), ('เลขผู้เสียภาษี', vendor.tax_id)],
+            [('นามลูกค้า', vendor.name),
+             ('สาขา', f"สาขาที่ {vendor.branch_number}" if vendor.branch_number else 'สำนักงานใหญ่')],
+            [('ที่อยู่', vendor.address)],
+            [('หมายเหตุ', ' '.join(x for x in [cn.reason, cn.notes or ''] if x))],
+        ],
+        'info_rows': [
+            ('วันที่', cn.issue_date.strftime('%d/%m/%Y')), ('เลขที่ใบลดหนี้', cn.credit_note_number),
+            ('ตามใบกำกับเลขที่', po.vendor_invoice_number or po.po_number),
+            ('ตามใบกำกับลงวันที่', po.order_date.strftime('%d/%m/%Y') if po.order_date else ''),
+        ],
+        'totals_rows': [
+            ('ยอดรวมตามใบกำกับเดิม', cn.original_pre_vat),
+            ('ยอดรวมตามใบกำกับที่ถูกต้อง', cn.original_pre_vat - cn.pre_vat_amount),
+            ('คงเหลือที่เป็นผลต่าง', cn.pre_vat_amount),
+            (f'VAT {cn.tax_percent:.0f}%', cn.tax_amount),
+        ],
+        'net_total': cn.total_amount,
+        'show_payment': False,
+        'sig_labels': CREDIT_NOTE_SIGNATURES,
+        'remark_note': '',
+    }
+    pdf_file = _render_sales_doc_pdf(request, context, lines)
     response = HttpResponse(pdf_file, content_type='application/pdf')
     response['Content-Disposition'] = f'attachment; filename="CreditNote_{cn.credit_note_number}.pdf"'
     return response

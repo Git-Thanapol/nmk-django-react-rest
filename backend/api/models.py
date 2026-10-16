@@ -324,6 +324,19 @@ class PurchaseCreditNote(models.Model):
         """มูลค่าตามใบกำกับเดิม (ก่อนภาษี)"""
         return self.purchase_order.pre_vat_amount
 
+class PurchaseCreditNoteAttachment(models.Model):
+    """External documents for a purchase credit note (e.g. the vendor's copy)"""
+    credit_note = models.ForeignKey(PurchaseCreditNote, on_delete=models.CASCADE, related_name='attachments')
+    file = models.FileField(upload_to='credit_note_attachments/%Y/%m/')
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'purchase_credit_note_attachments'
+        ordering = ['-uploaded_at']
+
+    def __str__(self):
+        return f"Attachment for {self.credit_note} - {self.file.name}"
+
 class PurchaseCreditNoteItem(models.Model):
     """สินค้าที่คืน — ตัดจาก batch (PurchaseItem) เดิม"""
     credit_note = models.ForeignKey(PurchaseCreditNote, on_delete=models.CASCADE, related_name='items')
