@@ -239,3 +239,17 @@ def test_pdf_per_document_type(auth_client, company, doc_type, prefix):
     assert resp['Content-Type'] == 'application/pdf' and prefix in resp['Content-Disposition']
     inv.refresh_from_db()
     assert inv.status == 'BILLED'
+
+
+@pytest.mark.parametrize('doc_type,first_sig', [
+    ('QUOTATION', 'ผู้สั่งซื้อสินค้า'), ('BILLING', 'ผู้สั่งซื้อสินค้า'), ('DELIVERY', 'ผู้รับสินค้า'),
+    ('DEPOSIT', 'ผู้รับสินค้า'), ('RECEIPT', 'ผู้รับสินค้า'), ('ABBREVIATED', 'ผู้รับสินค้า'),
+])
+def test_signature_boxes_per_type(auth_client, company, doc_type, first_sig):
+    from unittest import mock
+    rows = [{'sku': 'DPS1', 'item_name': 'เงินมัดจำ', 'unit_price': '5000.00'}]
+    auth_client.post('/invoices/', _doc(company, doc_type, 'X1', rows))
+    inv = Invoice.objects.get()
+    with mock.patch('api.views.render_to_string', return_value='<p></p>') as rts:
+        auth_client.get(f'/invoice/{inv.pk}/pdf/')
+    assert rts.call_args[0][1]['sig_labels'][0] == first_sig

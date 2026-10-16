@@ -1748,6 +1748,10 @@ INVOICE_PDF_ITEM_LINES = 28
 DOC_NUMBER_LABELS = {
     'QUOTATION': 'เลขที่ใบเสนอราคา', 'BILLING': 'เลขที่ใบแจ้งหนี้', 'DELIVERY': 'เลขที่ใบส่งของ',
 }
+# Signature boxes, left to right (ticket #9)
+OFFER_SIGNATURES = ['ผู้สั่งซื้อสินค้า', 'ผู้เสนอราคา', 'ผู้ตรวจสอบ', 'ผู้อนุมัติ']
+SALE_SIGNATURES = ['ผู้รับสินค้า', 'ผู้ส่งสินค้า', 'ผู้รับเงิน', 'ผู้ตรวจสอบ']
+CREDIT_NOTE_SIGNATURES = ['ผู้ส่งคืนสินค้า', 'ผู้รับคืนสินค้า', 'ผู้ตรวจสอบ', 'ผู้อนุมัติ']
 DOC_FILE_PREFIX = {
     'QUOTATION': 'Quotation', 'BILLING': 'BillingNote', 'DELIVERY': 'DeliveryNote', 'DEPOSIT': 'Deposit',
 }
@@ -1813,6 +1817,7 @@ def invoice_pdf_view(request, pk):
         'net_total': invoice.grand_total,
         'show_payment': True,
         'remark_note': invoice.notes,
+        'sig_labels': OFFER_SIGNATURES if invoice.doc_type in ('QUOTATION', 'BILLING') else SALE_SIGNATURES,
     }
     pdf_file = _render_sales_doc_pdf(request, context, lines)
 
@@ -1988,6 +1993,7 @@ def sales_credit_note_pdf_view(request, pk):
         ],
         'net_total': cn.total_amount,
         'show_payment': False,
+        'sig_labels': CREDIT_NOTE_SIGNATURES,
         'remark_note': ' '.join(x for x in [cn.reason, cn.notes or ''] if x),
     }
     pdf_file = _render_sales_doc_pdf(request, context, lines)

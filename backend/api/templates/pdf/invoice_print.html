@@ -356,26 +356,13 @@
         </div> <div class="signature-section">
             <table class="sig-table" style="border-spacing: 5px; border-collapse: separate;">
                 <tr>
+                    {% for label in sig_labels %}
                     <td>
-                        <div class="sig-header">ผู้ส่งสินค้า</div>
+                        <div class="sig-header">{{ label }}</div>
                         __________________<br>
                         วันที่ ..../..../....
                     </td>
-                    <td>
-                        <div class="sig-header">ผู้รับสินค้า</div>
-                        __________________<br>
-                        วันที่ ..../..../....
-                    </td>
-                    <td>
-                        <div class="sig-header">ผู้ตรวจสอบ</div>
-                        __________________<br>
-                        วันที่ ..../..../....
-                    </td>
-                    <td>
-                        <div class="sig-header">ผู้อนุมัติ</div>
-                        __________________<br>
-                        วันที่ ..../..../....
-                    </td>
+                    {% endfor %}
                 </tr>
             </table>
         </div>
