@@ -34,6 +34,7 @@ class PurchaseItemInline(admin.TabularInline):
 
 class InvoiceItemInline(admin.TabularInline):
     model = InvoiceItem
+    fk_name = 'invoice'
     extra = 1
     fields = ['product', 'sku', 'item_name', 'quantity', 'unit_price', 'total_price']
     readonly_fields = ['total_price']

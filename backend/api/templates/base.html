@@ -103,6 +103,14 @@
           </a>
 
           <a
+            class="nav-link {% if '/invoices/credit-notes/' in request.path %}active{% endif %}"
+            href="{% url 'sales_credit_note_list' %}"
+            style="padding-left: 2.2rem; font-size: 0.9em;"
+          >
+            <i class="bi bi-arrow-return-left me-2"></i>ใบลดหนี้ขาย
+          </a>
+
+          <a
             class="nav-link {% if request.path == '/transaction_list/' %}active{% endif %}"
             href="{% url 'transaction_list' %}"
           >

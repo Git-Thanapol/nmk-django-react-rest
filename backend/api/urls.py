@@ -28,6 +28,10 @@ urlpatterns = [
     # --- Invoices ---
     path('invoices/', views.invoice_view, name='invoice_list'),
     path('invoices/edit/<int:pk>/', views.invoice_view, name='invoice_edit'),
+    path('invoices/credit-notes/', views.sales_credit_note_list_view, name='sales_credit_note_list'),
+    path('invoices/credit-notes/new/', views.sales_credit_note_create_view, name='sales_credit_note_create'),
+    path('invoices/credit-notes/<int:pk>/', views.sales_credit_note_detail_view, name='sales_credit_note_detail'),
+    path('invoices/credit-notes/<int:pk>/pdf/', views.sales_credit_note_pdf_view, name='sales_credit_note_pdf'),
     path('invoice/<int:pk>/pdf/', views.invoice_pdf_view, name='invoice_pdf'),
     path('invoice/<int:pk>/excel/', views.invoice_excel_view, name='invoice_excel'),
     path('invoice/sync-google-sheet/', views.sync_google_sheet_requests, name='invoice_sync_google_sheet'),

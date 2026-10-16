@@ -95,6 +95,7 @@ def universal_invoice_import(header_df, items_df, company_id, user_id, platform_
                 # 1. Update/Create Invoice
                 invoice, created = Invoice.objects.update_or_create(
                     company=company,
+                    doc_type='RECEIPT',
                     invoice_number=order_id,
                     defaults={
                         'created_by': user,

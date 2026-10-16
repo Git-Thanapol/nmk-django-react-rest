@@ -6,7 +6,7 @@ from django.core.validators import FileExtensionValidator
 from django import forms
 from django import forms
 from .models import PurchaseOrder, Company # <--- Make sure Company is imported
-from .models import PurchaseCreditNote
+from .models import PurchaseCreditNote, SalesCreditNote
 
 class VendorForm(forms.ModelForm):
     company_selection = forms.CharField(
@@ -195,6 +195,32 @@ class PurchaseCreditNoteForm(forms.ModelForm):
             raise forms.ValidationError('เลขที่ใบลดหนี้นี้มีอยู่แล้วในบริษัทนี้')
         return number
 
+class SalesCreditNoteForm(forms.ModelForm):
+    class Meta:
+        model = SalesCreditNote
+        fields = ['credit_note_number', 'issue_date', 'reason', 'saleperson', 'tax_sequence_number', 'tax_sender_date', 'notes']
+        widgets = {
+            'credit_note_number': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'เช่น RT1-691012'}),
+            'issue_date': forms.DateInput(attrs={'class': 'form-control', 'type': 'date'}, format='%Y-%m-%d'),
+            'reason': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'เช่น ลูกค้าคืนสินค้าชำรุด'}),
+            'saleperson': forms.TextInput(attrs={'class': 'form-control'}),
+            'tax_sequence_number': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'ระบุเลขที่ลำดับภาษี'}),
+            'tax_sender_date': forms.DateInput(attrs={'class': 'form-control', 'type': 'date'}, format='%Y-%m-%d'),
+            'notes': forms.Textarea(attrs={'class': 'form-control', 'rows': 2}),
+        }
+
+    def __init__(self, *args, company=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.company = company
+        if not self.instance.pk:
+            self.fields['issue_date'].initial = timezone.now().date()
+
+    def clean_credit_note_number(self):
+        number = self.cleaned_data['credit_note_number'].strip()
+        if SalesCreditNote.objects.filter(company=self.company, credit_note_number=number).exists():
+            raise forms.ValidationError('เลขที่ใบลดหนี้นี้มีอยู่แล้วในบริษัทนี้')
+        return number
+
 class PurchaseItemForm(forms.ModelForm):
     class Meta:
         model = PurchaseItem
@@ -218,11 +244,14 @@ class InvoiceForm(forms.ModelForm):
     class Meta:
         model = Invoice
         fields = [
-            'invoice_number', 'vendor', 'invoice_date', 'platform_name', 'company',
+            'doc_type', 'invoice_number', 'vendor', 'invoice_date', 'platform_name', 'company',
             'status', 'tax_include', 'tax_percent', 'notes', 
-            'tax_sender_date', 'tax_sequence_number', 'saleperson'
+            'tax_sender_date', 'tax_sequence_number', 'saleperson', 'payment_terms', 'due_date'
         ]
         widgets = {
+            'doc_type': forms.Select(attrs={'class': 'form-select', 'id': 'id_doc_type'}),
+            'payment_terms': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'เช่น เงินสด / เครดิต 30 วัน'}),
+            'due_date': forms.DateInput(attrs={'class': 'form-control', 'type': 'date'}, format='%Y-%m-%d'),
             'invoice_number': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'INV-2024-XXXX'}),
             'vendor': forms.Select(attrs={'class': 'form-select'}),
             'company': forms.Select(attrs={'class': 'form-select'}),
@@ -263,6 +292,33 @@ class InvoiceForm(forms.ModelForm):
         if not self.instance.pk:
             self.fields['invoice_date'].initial = timezone.now().date()
             self.fields['status'].initial = 'UNPRINTED'
+        else:
+            # Changing type would skip the conversion rules; convert instead
+            self.fields['doc_type'].disabled = True
+        # Older clients post no type: they mean a receipt / tax invoice
+        self.fields['doc_type'].required = False
+        # CONVERTED is set by the system when a later document takes over
+        if self.instance.status != 'CONVERTED':
+            self.fields['status'].choices = [c for c in self.fields['status'].choices if c[0] != 'CONVERTED']
+
+    def clean(self):
+        cleaned = super().clean()
+        number = (cleaned.get('invoice_number') or '').strip()
+        company = cleaned.get('company') or Company.objects.first()
+        doc_type = cleaned.get('doc_type') or self.instance.doc_type or 'RECEIPT'
+        cleaned['doc_type'] = doc_type
+        if number:
+            cleaned['invoice_number'] = number
+            dup = Invoice.objects.filter(company=company, doc_type=doc_type, invoice_number=number)
+            if self.instance.pk:
+                dup = dup.exclude(pk=self.instance.pk)
+            if dup.exists():
+                self.add_error('invoice_number', f'เลขที่ {number} มีอยู่แล้วใน{dict(Invoice.DOC_TYPE_CHOICES)[doc_type]}ของบริษัทนี้')
+        return cleaned
+
+    def validate_unique(self):
+        # Checked in clean() with a Thai message (company may be filled in by the view)
+        pass
 
 class InvoiceItemCustomChoiceField(forms.ModelChoiceField):
     """Custom field to display detailed stock info in the dropdown"""
@@ -288,8 +344,9 @@ class InvoiceItemForm(forms.ModelForm):
 
     class Meta:
         model = InvoiceItem
-        fields = ['product', 'purchase_item', 'quantity', 'unit_price', 'note']
+        fields = ['product', 'purchase_item', 'sku', 'item_name', 'quantity', 'unit_price', 'note', 'deposit_invoice']
         widgets = {
+            'deposit_invoice': forms.HiddenInput(),
             'note': forms.TextInput(attrs={'class': 'form-control form-control-sm item-note', 'placeholder': 'ข้อความย่อย (ไม่บังคับ) เช่น Color Pink', 'maxlength': '255'}),
             'quantity': forms.NumberInput(attrs={'class': 'form-control qty', 'min': '1'}),
             'unit_price': forms.NumberInput(attrs={'class': 'form-control price', 'step': '0.01'}),
@@ -305,6 +362,7 @@ InvoiceItemFormSet = inlineformset_factory(
     Invoice, 
     InvoiceItem, 
     form=InvoiceItemForm,
+    fk_name='invoice',
     extra=1, 
     can_delete=True
 )

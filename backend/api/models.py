@@ -122,7 +122,8 @@ class Product(models.Model):
             total=Coalesce(Sum('quantity'), 0)
         )['total']
         
-        total_out = self.invoice_items.aggregate(
+        # Cancelled and converted documents gave their stock back
+        total_out = self.invoice_items.exclude(invoice__status__in=Invoice.STOCK_RELEASED_STATUSES).aggregate(
             total=Coalesce(Sum('quantity'), 0)
         )['total']
 
@@ -130,7 +131,11 @@ class Product(models.Model):
             total=Coalesce(Sum('quantity'), 0)
         )['total']
 
-        return total_in - total_out - returned
+        sales_returned = self.sales_credit_note_items.filter(credit_note__status='ISSUED').aggregate(
+            total=Coalesce(Sum('quantity'), 0)
+        )['total']
+
+        return total_in - total_out - returned + sales_returned
 
 class PurchaseOrder(models.Model):
     """Purchase order from vendors"""
@@ -340,12 +345,33 @@ class Invoice(models.Model):
     STATUS_CHOICES = [
         ('UNPRINTED', 'ยังไม่ได้ปริ้น'),
         ('BILLED', 'ออกใบกำกับภาษีแล้ว'),
+        ('CONVERTED', 'แปลงเป็นเอกสารอื่นแล้ว'),
         ('CANCELLED', 'ยกเลิก'),
     ]
+    # Items of these documents no longer hold stock
+    STOCK_RELEASED_STATUSES = ('CANCELLED', 'CONVERTED')
+
+    DOC_TYPE_CHOICES = [
+        ('QUOTATION', 'ใบเสนอราคา'),
+        ('BILLING', 'ใบแจ้งหนี้'),
+        ('DELIVERY', 'ใบส่งของ'),
+        ('DEPOSIT', 'ใบรับเงินมัดจำ / ใบกำกับภาษี'),
+        ('RECEIPT', 'ใบเสร็จรับเงิน / ใบกำกับภาษี'),
+        ('ABBREVIATED', 'ใบเสร็จรับเงิน / ใบกำกับภาษีอย่างย่อ'),
+    ]
+    # Shown in the sales tax report; the others only move stock
+    TAX_DOC_TYPES = ('DEPOSIT', 'RECEIPT', 'ABBREVIATED')
+    # Can be converted into a later document of the same sale
+    CONVERTIBLE_DOC_TYPES = ('QUOTATION', 'BILLING', 'DELIVERY', 'DEPOSIT')
 
     # Identifiers
-    invoice_number = models.CharField(max_length=100) # Unique per company
-    company = models.ForeignKey('Company', on_delete=models.CASCADE, related_name='invoices')    
+    doc_type = models.CharField(max_length=20, choices=DOC_TYPE_CHOICES, default='RECEIPT', verbose_name="ประเภทเอกสาร")
+    invoice_number = models.CharField(max_length=100) # Unique per company + doc type
+    company = models.ForeignKey('Company', on_delete=models.CASCADE, related_name='invoices')
+    # Earlier document of the same sale this one was converted from
+    source = models.ForeignKey('self', on_delete=models.PROTECT, null=True, blank=True, related_name='derived_docs')
+    payment_terms = models.CharField(max_length=100, blank=True, default='', verbose_name="เงื่อนไขการชำระเงิน")
+    due_date = models.DateField(null=True, blank=True, verbose_name="วันที่ครบกำหนด")
     
     # Customer - Nullable for high volume platform imports
     vendor = models.ForeignKey('Vendor', on_delete=models.PROTECT, related_name='invoices', null=True, blank=True)
@@ -394,7 +420,8 @@ class Invoice(models.Model):
     
     class Meta:
         db_table = 'invoices'
-        unique_together = ['company', 'invoice_number']
+        # A deposit and its receipt may share one number
+        unique_together = ['company', 'doc_type', 'invoice_number']
         ordering = ['-invoice_date']
     
     def __str__(self):
@@ -459,6 +486,9 @@ class InvoiceItem(models.Model):
     item_name = models.TextField(blank=True)    
     # One-line sub-row under the item (e.g. "Color Pink"); not printed when blank
     note = models.CharField(max_length=255, blank=True, default='', verbose_name="ข้อความย่อย")
+    # Set on a negative "หักเงินมัดจำ" line: the deposit document it uses up
+    deposit_invoice = models.ForeignKey(Invoice, on_delete=models.PROTECT, null=True, blank=True,
+                                        related_name='deposit_deductions')
     quantity = models.PositiveIntegerField(validators=[MinValueValidator(1)])
     unit_price = models.DecimalField(max_digits=10, decimal_places=2)
     total_price = models.DecimalField(max_digits=12, decimal_places=2, editable=False)
@@ -526,7 +556,82 @@ class InvoiceItem(models.Model):
         if self.total_price > 0:
             return (self.profit / self.total_price) * 100
         return Decimal(0)
-    
+
+class SalesCreditNote(models.Model):
+    """ใบลดหนี้ / ใบกำกับภาษี ที่เราออกให้ลูกค้าเมื่อรับคืนสินค้า (ยอดเป็นค่าลบในรายงานภาษีขาย)"""
+    STATUS_CHOICES = [
+        ('ISSUED', 'ออกแล้ว'),
+        ('CANCELLED', 'ยกเลิก'),
+    ]
+
+    company = models.ForeignKey('Company', on_delete=models.CASCADE, related_name='sales_credit_notes')
+    invoice = models.ForeignKey(Invoice, on_delete=models.PROTECT, related_name='credit_notes')
+    credit_note_number = models.CharField(max_length=100, verbose_name="เลขที่ใบรับคืน")
+    issue_date = models.DateField(default=timezone.now, verbose_name="วันที่ใบลดหนี้")
+    reason = models.CharField(max_length=255, verbose_name="เหตุผลการลดหนี้")
+    saleperson = models.CharField(max_length=100, blank=True, verbose_name="พนักงานขาย")
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='ISSUED')
+
+    # Copied from the source invoice so the credit is taxed the same way
+    tax_include = models.BooleanField(default=True)
+    tax_percent = models.DecimalField(max_digits=5, decimal_places=2, default=7)
+    # Stored positive; reports show them negative
+    subtotal = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    tax_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    total_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    notes = models.TextField(blank=True, null=True)
+
+    tax_sender_date = models.DateField(null=True, blank=True)
+    tax_sequence_number = models.CharField(max_length=100, blank=True, null=True)
+    created_by = models.ForeignKey('auth.User', on_delete=models.PROTECT, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancelled_by = models.ForeignKey('auth.User', null=True, blank=True, on_delete=models.PROTECT, related_name='+')
+    cancel_reason = models.CharField(max_length=255, blank=True)
+
+    class Meta:
+        db_table = 'sales_credit_notes'
+        ordering = ['-issue_date', '-id']
+
+    def __str__(self):
+        return f"{self.credit_note_number} ({self.company})"
+
+    def calculate_totals(self):
+        self.subtotal = sum((i.total_price for i in self.items.all()), Decimal('0'))
+        t_percent = Decimal(str(self.tax_percent))
+        if self.tax_include:
+            self.total_amount = self.subtotal
+            self.tax_amount = (self.subtotal - self.subtotal / (1 + t_percent / 100)).quantize(Decimal('0.01'))
+        else:
+            self.tax_amount = (self.subtotal * t_percent / 100).quantize(Decimal('0.01'))
+            self.total_amount = self.subtotal + self.tax_amount
+        self.save(update_fields=['subtotal', 'tax_amount', 'total_amount'])
+
+    @property
+    def pre_vat_amount(self):
+        return self.total_amount - self.tax_amount
+
+    @property
+    def original_pre_vat(self):
+        """มูลค่าตามใบกำกับเดิม (ก่อนภาษี)"""
+        return self.invoice.grand_total - self.invoice.tax_amount
+
+class SalesCreditNoteItem(models.Model):
+    """สินค้าที่ลูกค้าคืน — คืนเข้า batch (PurchaseItem) ที่ขายออกไป"""
+    credit_note = models.ForeignKey(SalesCreditNote, on_delete=models.CASCADE, related_name='items')
+    invoice_item = models.ForeignKey(InvoiceItem, on_delete=models.PROTECT, related_name='credit_note_items')
+    product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name='sales_credit_note_items')
+    quantity = models.PositiveIntegerField(validators=[MinValueValidator(1)])
+    unit_price = models.DecimalField(max_digits=10, decimal_places=2)
+    total_price = models.DecimalField(max_digits=12, decimal_places=2, editable=False)
+
+    class Meta:
+        db_table = 'sales_credit_note_items'
+
+    def save(self, *args, **kwargs):
+        self.total_price = self.quantity * self.unit_price
+        super().save(*args, **kwargs)
+
 class Transaction(models.Model):
     """Other income/expense transactions"""
     TRANSACTION_TYPES = [
