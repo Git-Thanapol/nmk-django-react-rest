@@ -190,6 +190,7 @@ def _sales_tax_rows(queryset, credit_notes, report_basis):
         rows.append({
             'sort': cn.issue_date if report_basis == 'create_date' else cn.tax_sender_date,
             'date': cn.issue_date, 'doc_no': f"{cn.credit_note_number} (ลดหนี้)", 'invoice': cn.invoice,
+            'credit_number': cn.credit_note_number,
             'value': -cn.pre_vat_amount, 'vat': -cn.tax_amount, 'is_credit': True,
         })
     rows.sort(key=lambda r: r['sort'] or date.min)  # stable: keeps invoice queryset order
@@ -298,6 +299,44 @@ def generate_sales_tax_report(queryset, company, start_date, end_date, report_ba
     response = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
     response['Content-Disposition'] = f'attachment; filename="Sales_Tax_{report_basis}_{start_date}.xlsx"'
     wb.save(response)
+    return response
+
+SALES_TAX_PDF_ROWS = 28  # rows per landscape A4 page, as in the client's sample
+
+def generate_sales_tax_pdf(queryset, company, start_date, end_date, report_basis='create_date',
+                           credit_notes=None, base_url=None):
+    """Same rows as the Excel sales tax report, laid out like the purchase tax PDF (ticket #11)."""
+    import weasyprint
+    from django.template.loader import render_to_string
+
+    rows = _sales_tax_rows(queryset, credit_notes, report_basis)
+    for r in rows:
+        inv = r['invoice']
+        vendor = inv.vendor
+        r['doc_no'] = r['credit_number'] if r['is_credit'] else r['doc_no']
+        r['name'] = inv.recipient_name or (vendor.name if vendor else "เงินสด/ไม่ระบุ")
+        r['tax_id'] = (vendor.tax_id if vendor else '') or ''
+        r['branch'] = (getattr(vendor, 'branch_number', '') if vendor else '') or ''
+        r['thai_date'] = f"{r['date'].day:02d}/{r['date'].month:02d}/{r['date'].year + 543}"
+        r['value_abs'], r['vat_abs'] = abs(r['value']), abs(r['vat'])
+    pages = [rows[i:i + SALES_TAX_PDF_ROWS] for i in range(0, len(rows), SALES_TAX_PDF_ROWS)] or [[]]
+    total_value = sum((r['value'] for r in rows), Decimal('0'))
+    total_vat = sum((r['vat'] for r in rows), Decimal('0'))
+    now = datetime.now()
+    html = render_to_string('pdf/sales_tax_report.html', {
+        'company_name': str(company),
+        'company_tax_id': getattr(company, 'tax_id', None) or '-',
+        'tax_month': get_thai_month_year(start_date),
+        'printed_date': now.strftime('%d/%m/%Y'),
+        'printed_time': now.strftime('%H:%M:%S'),
+        'pages': pages,
+        'row_count': len(rows),
+        'total_value': total_value, 'total_value_abs': abs(total_value),
+        'total_vat': total_vat, 'total_vat_abs': abs(total_vat),
+    })
+    pdf = weasyprint.HTML(string=html, base_url=base_url).write_pdf()
+    response = HttpResponse(pdf, content_type='application/pdf')
+    response['Content-Disposition'] = f'attachment; filename="Sales_Tax_{report_basis}_{start_date}.pdf"'
     return response
 
 def generate_stock_report(company, start_date, end_date):

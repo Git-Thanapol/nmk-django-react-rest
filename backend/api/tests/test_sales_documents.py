@@ -253,3 +253,34 @@ def test_signature_boxes_per_type(auth_client, company, doc_type, first_sig):
     with mock.patch('api.views.render_to_string', return_value='<p></p>') as rts:
         auth_client.get(f'/invoice/{inv.pk}/pdf/')
     assert rts.call_args[0][1]['sig_labels'][0] == first_sig
+
+
+class TestSalesTaxPdf:
+    def test_pdf_paginates_with_credit_note_negative(self, auth_client, company, batch):
+        from unittest import mock
+        cust = VendorFactory(company=company, name='บริษัท แซลม่อน', tax_id='0115564013831', branch_number='00002')
+        for i in range(30):
+            auth_client.post('/invoices/', _doc(company, 'RECEIPT', f'IV{i:03d}', [{'sku': 'X', 'item_name': 'x', 'unit_price': '1070.00'}],
+                                                vendor=cust.pk))
+        inv = Invoice.objects.get(invoice_number='IV000')
+        inv.invoice_items.create(product=batch.product, purchase_item=batch, quantity=1, unit_price=Decimal('1070.00'))
+        Invoice.objects.update(status='BILLED')
+        item = inv.invoice_items.get(product=batch.product)
+        auth_client.post('/invoices/credit-notes/new/', {
+            'invoice': inv.pk, 'credit_note_number': 'RT1-691012', 'issue_date': '2026-10-20', 'reason': 'x',
+            'saleperson': '', 'tax_sequence_number': '', 'tax_sender_date': '', 'notes': '',
+            f'qty_{item.pk}': '1', f'price_{item.pk}': '1070.00'})
+        post = {'report_type': 'sales_tax', 'company': company.pk, 'format': 'pdf',
+                'start_date': '2026-10-01', 'end_date': '2026-10-31', 'report_basis': 'create_date'}
+        from django.template import loader
+        with mock.patch.object(loader, 'render_to_string', wraps=loader.render_to_string) as rts:
+            resp = auth_client.post('/reports/', post)
+        assert resp['Content-Type'] == 'application/pdf'
+        ctx = rts.call_args[0][1]
+        assert len(ctx['pages']) == 2 and ctx['row_count'] == 31
+        cn_row = next(r for p in ctx['pages'] for r in p if r['is_credit'])
+        assert cn_row['doc_no'] == 'RT1-691012' and cn_row['value'] == Decimal('-1000.00')
+        assert ctx['pages'][0][0]['branch'] == '00002'
+        assert ctx['total_vat'] == Decimal('2170.00') - Decimal('70.00')
+        html = loader.render_to_string('pdf/sales_tax_report.html', ctx)
+        assert '1,000.00-' in html and '- ต่อ -' in html

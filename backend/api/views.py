@@ -87,6 +87,7 @@ from .utils_processors import (
 from .utils_reports import (
     generate_purchase_tax_report,
     generate_purchase_tax_pdf,
+    generate_sales_tax_pdf,
     generate_sales_tax_report,
     generate_stock_report,
     generate_combined_tax_report,
@@ -1751,6 +1752,9 @@ def report_dashboard_view(request):
                                    .order_by('tax_sender_date', 'invoice_number')
             
             scn_qs = _sales_credit_notes_for_report(company_filter, start_date, end_date, report_basis)
+            if request.POST.get('format') == 'pdf':
+                return generate_sales_tax_pdf(queryset, target_company or company_name_for_report, start_date, end_date,
+                                              report_basis, credit_notes=scn_qs, base_url=request.build_absolute_uri('/'))
             return generate_sales_tax_report(queryset, target_company or company_name_for_report, start_date, end_date,
                                              report_basis, credit_notes=scn_qs)
 
