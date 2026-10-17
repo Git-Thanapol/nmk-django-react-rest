@@ -1,0 +1,21 @@
+{% extends "staff/base.html" %}
+{% block title %}หน้าหลัก{% endblock %}
+{% block page_title %}หน้าหลักพนักงาน{% endblock %}
+
+{% block content %}
+<div class="container-fluid px-4 pb-4">
+  <div class="row g-3">
+    <div class="col-sm-6 col-lg-4">
+      <a href="{% url 'staff_tax_request_list' %}" class="card shadow-sm border-0 text-decoration-none h-100">
+        <div class="card-body d-flex align-items-center gap-3">
+          <i class="bi bi-person-vcard text-primary" style="font-size: 2.4rem;"></i>
+          <div>
+            <div class="fw-bold text-dark fs-5">คำขอใบกำกับภาษี</div>
+            <div class="text-muted">รอดำเนินการ {{ tax_new }} รายการ</div>
+          </div>
+        </div>
+      </a>
+    </div>
+  </div>
+</div>
+{% endblock %}

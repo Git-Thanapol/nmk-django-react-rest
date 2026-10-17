@@ -92,6 +92,7 @@ from .utils_reports import (
     generate_stock_report,
     generate_combined_tax_report,
 )
+from .utils_tax_request import is_admin_staff
 from .tasks import run_import_background, run_purchase_pdf_import
 from .utils_llm import chat as llm_chat, help_ask as llm_help_ask, suggest_product_matches, LLMUnavailable
 from .utils_dashboard import (
@@ -513,6 +514,8 @@ def login_view(request):
         user = authenticate(request, username=username, password=password)
         if user is not None:
             login(request, user)
+            if is_admin_staff(user):
+                return redirect('staff_home')
             return redirect('dashboard')
         else:
             messages.error(request, 'Username หรือ Password ไม่ถูกต้อง')

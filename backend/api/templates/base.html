@@ -111,6 +111,14 @@
           </a>
 
           <a
+            class="nav-link {% if '/invoices/tax-requests/' in request.path %}active{% endif %}"
+            href="{% url 'tax_request_list' %}"
+            style="padding-left: 2.2rem; font-size: 0.9em;"
+          >
+            <i class="bi bi-person-vcard me-2"></i>คำขอใบกำกับภาษี
+          </a>
+
+          <a
             class="nav-link {% if request.path == '/transaction_list/' %}active{% endif %}"
             href="{% url 'transaction_list' %}"
           >

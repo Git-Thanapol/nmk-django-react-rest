@@ -6,7 +6,7 @@ from django.core.validators import FileExtensionValidator
 from django import forms
 from django import forms
 from .models import PurchaseOrder, Company # <--- Make sure Company is imported
-from .models import PurchaseCreditNote, SalesCreditNote
+from .models import PurchaseCreditNote, SalesCreditNote, SellingChannel, TaxInvoiceRequest
 
 class VendorForm(forms.ModelForm):
     company_selection = forms.CharField(
@@ -441,3 +441,76 @@ class CompanyForm(forms.ModelForm):
             'email': forms.EmailInput(attrs={'class': 'form-control'}),
             'is_active': forms.CheckboxInput(attrs={'class': 'form-check-input', 'role': 'switch'}),
         }
+
+class TaxInvoiceRequestForm(forms.ModelForm):
+    """Public customer form; digits-only fields accept dashes and spaces."""
+    OFFICE_CHOICES = [('HEAD', 'สำนักงานใหญ่'), ('BRANCH', 'สาขาที่')]
+    office = forms.ChoiceField(choices=OFFICE_CHOICES, initial='HEAD', widget=forms.RadioSelect, label='สำนักงานใหญ่ / สาขา')
+
+    class Meta:
+        model = TaxInvoiceRequest
+        fields = ['customer_type', 'name', 'tax_id', 'branch_number', 'phone', 'email',
+                  'address_no', 'subdistrict', 'district', 'province', 'postcode', 'channel', 'order_id']
+        widgets = {
+            'customer_type': forms.RadioSelect,
+            'tax_id': forms.TextInput(attrs={'inputmode': 'numeric', 'placeholder': '13 หลัก'}),
+            'branch_number': forms.TextInput(attrs={'inputmode': 'numeric', 'placeholder': 'เช่น 00001'}),
+            'phone': forms.TextInput(attrs={'inputmode': 'tel', 'placeholder': 'เช่น 0812345678'}),
+            'email': forms.EmailInput(attrs={'placeholder': 'example@email.com'}),
+            'postcode': forms.TextInput(attrs={'inputmode': 'numeric'}),
+            'order_id': forms.TextInput(attrs={'placeholder': 'เลขคำสั่งซื้อจากแอป'}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Dashes and spaces are allowed on input; clean_* strips them before the length checks
+        for name in ('tax_id', 'phone', 'postcode'):
+            self.fields[name].validators = []
+            self.fields[name].widget.attrs.pop('maxlength', None)
+        self.fields['channel'].queryset = SellingChannel.objects.filter(is_active=True)
+        self.fields['channel'].empty_label = '-- เลือกช่องทาง --'
+        self.fields['customer_type'].choices = TaxInvoiceRequest.CUSTOMER_TYPE_CHOICES
+        if self.instance.pk:
+            self.fields['office'].initial = 'HEAD' if self.instance.is_head_office else 'BRANCH'
+        for name, field in self.fields.items():
+            if not isinstance(field.widget, forms.RadioSelect):
+                field.widget.attrs.setdefault('class', 'form-select' if name == 'channel' else 'form-control')
+
+    @staticmethod
+    def _digits(value):
+        return ''.join(ch for ch in value if ch.isdigit())
+
+    def clean_tax_id(self):
+        value = self._digits(self.cleaned_data['tax_id'])
+        if len(value) != 13:
+            raise forms.ValidationError('เลขประจำตัวผู้เสียภาษีต้องมี 13 หลัก')
+        return value
+
+    def clean_phone(self):
+        value = self._digits(self.cleaned_data['phone'])
+        if not 9 <= len(value) <= 10:
+            raise forms.ValidationError('กรุณากรอกเบอร์โทร 9-10 หลัก')
+        return value
+
+    def clean_postcode(self):
+        value = self._digits(self.cleaned_data['postcode'])
+        if len(value) != 5:
+            raise forms.ValidationError('รหัสไปรษณีย์ต้องมี 5 หลัก')
+        return value
+
+    def clean_order_id(self):
+        return self.cleaned_data['order_id'].strip()
+
+    def clean(self):
+        data = super().clean()
+        head = data.get('customer_type') == 'PERSON' or data.get('office') != 'BRANCH'
+        self.instance.is_head_office = head
+        if head:
+            data['branch_number'] = ''
+        else:
+            branch = self._digits(data.get('branch_number') or '')
+            if not branch or len(branch) > 5 or int(branch) == 0:
+                self.add_error('branch_number', 'กรุณากรอกเลขสาขา (ไม่เกิน 5 หลัก)')
+            else:
+                data['branch_number'] = branch.zfill(5)
+        return data

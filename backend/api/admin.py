@@ -14,7 +14,7 @@ import sys
 from .models import (
     Note, Company, SellingChannel, Vendor, Product, 
     PurchaseOrder, PurchaseItem, Invoice, InvoiceItem, 
-    Transaction, CSVImportLog, ProductAlias, ImportLog, WithholdingTaxCert
+    Transaction, CSVImportLog, ProductAlias, ImportLog, WithholdingTaxCert, TaxInvoiceRequest
 )
 
 # --- 1. SETTINGS & STYLING ---
@@ -62,7 +62,15 @@ class CompanyAdmin(admin.ModelAdmin):
 
 @admin.register(SellingChannel)
 class SellingChannelAdmin(admin.ModelAdmin):
-    list_display = ['name', 'code', 'description', 'is_active']
+    list_display = ['name', 'code', 'sort_order', 'is_active']
+    list_editable = ['sort_order', 'is_active']
+
+@admin.register(TaxInvoiceRequest)
+class TaxInvoiceRequestAdmin(admin.ModelAdmin):
+    list_display = ['order_id', 'name', 'tax_id', 'channel', 'status', 'created_at']
+    list_filter = ['status', 'channel']
+    search_fields = ['order_id', 'name', 'tax_id', 'phone']
+    filter_horizontal = ['invoices']
 
 @admin.register(Vendor)
 class VendorAdmin(admin.ModelAdmin):

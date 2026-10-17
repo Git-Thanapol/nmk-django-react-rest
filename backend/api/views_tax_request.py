@@ -1,0 +1,201 @@
+"""Customer tax invoice requests: public form, admin-staff portal and accounting list."""
+from datetime import timedelta
+from functools import wraps
+
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.db import transaction
+from django.db.models import Count, Q
+from django.http import HttpResponseForbidden
+from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
+from django.views.decorators.http import require_POST
+
+from .forms import TaxInvoiceRequestForm
+from .models import Invoice, SellingChannel, TaxInvoiceRequest
+from .utils_tax_request import is_admin_staff, match_request, rematch_open_requests
+
+SUBMITS_PER_HOUR = 10
+
+# Two views of the same requests: the staff portal and the accounting app
+PORTALS = {
+    'staff': {'base': 'staff/base.html', 'list': 'staff_tax_request_list', 'detail': 'staff_tax_request_detail',
+              'rematch': 'staff_tax_request_rematch'},
+    'acc': {'base': 'base.html', 'list': 'tax_request_list', 'detail': 'tax_request_detail',
+            'rematch': 'tax_request_rematch'},
+}
+
+
+def _client_ip(request):
+    # nginx sets X-Real-IP; the client cannot override it
+    return request.META.get('HTTP_X_REAL_IP') or request.META.get('REMOTE_ADDR')
+
+
+# ─── Public form (no login) ──────────────────────────────────────────────────
+
+def tax_request_public(request):
+    """Fill → preview → confirm. 'edit' from the preview returns the filled form."""
+    if request.method != 'POST':
+        return render(request, 'tax_request/public_form.html', {
+            'form': TaxInvoiceRequestForm(), 'done': request.GET.get('done') == '1',
+        })
+
+    action = request.POST.get('action', 'preview')
+    form = TaxInvoiceRequestForm(request.POST)
+    if action == 'edit' or not form.is_valid():
+        return render(request, 'tax_request/public_form.html', {'form': form})
+    if action != 'confirm':
+        return render(request, 'tax_request/public_preview.html', {'form': form, 'req': form.save(commit=False)})
+
+    ip = _client_ip(request)
+    recent = TaxInvoiceRequest.objects.filter(
+        submitted_ip=ip, created_at__gte=timezone.now() - timedelta(hours=1)).count()
+    if ip and recent >= SUBMITS_PER_HOUR:
+        form.add_error(None, 'ส่งคำขอบ่อยเกินไป กรุณาลองใหม่ภายหลัง')
+        return render(request, 'tax_request/public_form.html', {'form': form})
+
+    _save_request(form, ip)
+    return redirect(f"{request.path}?done=1")
+
+
+def _save_request(form, ip):
+    """Save, or update the open request for the same order so a resubmit fixes the details."""
+    order_id = form.cleaned_data['order_id']
+    existing = TaxInvoiceRequest.objects.filter(
+        order_id=order_id, status__in=TaxInvoiceRequest.OPEN_STATUSES).first()
+    with transaction.atomic():
+        if existing:
+            old_tax_id, old_branch = existing.tax_id, existing.branch_number
+            req = TaxInvoiceRequestForm(form.data, instance=existing)
+            req.is_valid()
+            req = req.save(commit=False)
+            stamp = timezone.localtime().strftime('%d/%m/%Y %H:%M')
+            req.staff_note = (req.staff_note + '\n' if req.staff_note else '') + f'ลูกค้าส่งข้อมูลใหม่ {stamp}'
+            req.save()
+            # The customer we put on the order came from the old details: put the new one on
+            Invoice.objects.filter(
+                tax_requests=req, vendor__tax_id=old_tax_id, vendor__branch_number=old_branch,
+            ).update(vendor=None)
+        else:
+            req = form.save(commit=False)
+            req.submitted_ip = ip
+            req.save()
+        match_request(req)
+    return req
+
+
+# ─── Lists for staff portal and accounting ───────────────────────────────────
+
+def staff_portal_required(view):
+    """Logged in; admin staff and accounting users may both use the portal."""
+    @wraps(view)
+    @login_required
+    def wrapped(request, *args, **kwargs):
+        return view(request, *args, **kwargs)
+    return wrapped
+
+
+def accounting_required(view):
+    @wraps(view)
+    @login_required
+    def wrapped(request, *args, **kwargs):
+        if is_admin_staff(request.user):
+            return HttpResponseForbidden()
+        return view(request, *args, **kwargs)
+    return wrapped
+
+
+def _list(request, portal):
+    qs = TaxInvoiceRequest.objects.select_related('channel').prefetch_related('invoices')
+    q = request.GET.get('q', '').strip()
+    status = request.GET.get('status', '')
+    channel = request.GET.get('channel', '')
+    date_from = request.GET.get('date_from', '')
+    date_to = request.GET.get('date_to', '')
+    if q:
+        qs = qs.filter(Q(name__icontains=q) | Q(order_id__icontains=q) | Q(tax_id__icontains=q)
+                       | Q(phone__icontains=q) | Q(email__icontains=q))
+    if status:
+        qs = qs.filter(status=status)
+    if channel:
+        qs = qs.filter(channel_id=channel)
+    if date_from:
+        qs = qs.filter(created_at__date__gte=date_from)
+    if date_to:
+        qs = qs.filter(created_at__date__lte=date_to)
+    counts = dict(TaxInvoiceRequest.objects.values_list('status').annotate(n=Count('id')))
+    return render(request, 'tax_request/list.html', {
+        'base_template': PORTALS[portal]['base'], 'urls': PORTALS[portal], 'portal': portal,
+        'requests': qs[:500], 'status_choices': TaxInvoiceRequest.STATUS_CHOICES,
+        'status_counts': [(k, label, counts.get(k, 0)) for k, label in TaxInvoiceRequest.STATUS_CHOICES],
+        'channels': SellingChannel.objects.all(),
+        'f': {'q': q, 'status': status, 'channel': channel, 'date_from': date_from, 'date_to': date_to},
+    })
+
+
+def _detail(request, pk, portal):
+    req = get_object_or_404(TaxInvoiceRequest.objects.select_related('channel', 'updated_by'), pk=pk)
+    if request.method == 'POST':
+        action = request.POST.get('action')
+        if action == 'rematch':
+            n = match_request(req)
+            messages.info(request, f'พบเอกสาร {n} รายการ' if n else 'ยังไม่พบออเดอร์นี้ในระบบ')
+        else:
+            new_status = request.POST.get('status', req.status)
+            if new_status in dict(TaxInvoiceRequest.STATUS_CHOICES):
+                req.status = new_status
+            req.staff_note = request.POST.get('staff_note', req.staff_note).strip()
+            req.updated_by = request.user
+            req.save()
+            messages.success(request, 'บันทึกแล้ว')
+        return redirect(PORTALS[portal]['detail'], pk=req.pk)
+    return render(request, 'tax_request/detail.html', {
+        'base_template': PORTALS[portal]['base'], 'urls': PORTALS[portal], 'portal': portal,
+        'req': req, 'invoices': req.invoices.select_related('company', 'vendor'),
+        'status_choices': TaxInvoiceRequest.STATUS_CHOICES,
+    })
+
+
+def _rematch(request, portal):
+    n = rematch_open_requests()
+    messages.info(request, f'Match ได้เพิ่ม {n} คำขอ' if n else 'ไม่มีคำขอที่ Match ได้เพิ่ม')
+    return redirect(PORTALS[portal]['list'])
+
+
+@staff_portal_required
+def staff_home(request):
+    return render(request, 'staff/home.html', {
+        'tax_new': TaxInvoiceRequest.objects.filter(status__in=TaxInvoiceRequest.OPEN_STATUSES).count(),
+    })
+
+
+@staff_portal_required
+def staff_tax_request_list(request):
+    return _list(request, 'staff')
+
+
+@staff_portal_required
+def staff_tax_request_detail(request, pk):
+    return _detail(request, pk, 'staff')
+
+
+@require_POST
+@staff_portal_required
+def staff_tax_request_rematch(request):
+    return _rematch(request, 'staff')
+
+
+@accounting_required
+def tax_request_list(request):
+    return _list(request, 'acc')
+
+
+@accounting_required
+def tax_request_detail(request, pk):
+    return _detail(request, pk, 'acc')
+
+
+@require_POST
+@accounting_required
+def tax_request_rematch(request):
+    return _rematch(request, 'acc')

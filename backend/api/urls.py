@@ -1,5 +1,5 @@
 from django.urls import path
-from . import views
+from . import views, views_tax_request
 from django.contrib import admin
 from django.conf import settings
 from django.conf.urls.static import static
@@ -34,6 +34,9 @@ urlpatterns = [
     path('invoices/credit-notes/<int:pk>/pdf/', views.sales_credit_note_pdf_view, name='sales_credit_note_pdf'),
     path('invoice/<int:pk>/pdf/', views.invoice_pdf_view, name='invoice_pdf'),
     path('invoice/<int:pk>/excel/', views.invoice_excel_view, name='invoice_excel'),
+    path('invoices/tax-requests/', views_tax_request.tax_request_list, name='tax_request_list'),
+    path('invoices/tax-requests/<int:pk>/', views_tax_request.tax_request_detail, name='tax_request_detail'),
+    path('invoices/tax-requests/rematch/', views_tax_request.tax_request_rematch, name='tax_request_rematch'),
     path('invoice/sync-google-sheet/', views.sync_google_sheet_requests, name='invoice_sync_google_sheet'),
 
     # --- Vendors ---
@@ -58,6 +61,15 @@ urlpatterns = [
 
     # --- Global Search ---
     path('api/search/', views.global_search_view, name='global_search'),
+
+    # --- Customer tax invoice request (public, no login) ---
+    path('tax-invoice-request/', views_tax_request.tax_request_public, name='tax_request_public'),
+
+    # --- Admin staff portal (no accounting access) ---
+    path('staff/', views_tax_request.staff_home, name='staff_home'),
+    path('staff/tax-requests/', views_tax_request.staff_tax_request_list, name='staff_tax_request_list'),
+    path('staff/tax-requests/<int:pk>/', views_tax_request.staff_tax_request_detail, name='staff_tax_request_detail'),
+    path('staff/tax-requests/rematch/', views_tax_request.staff_tax_request_rematch, name='staff_tax_request_rematch'),
 
     # --- Bug / Feature Reports ---
     path('bug-reports/', views.bug_report_list, name='bug_report_list'),

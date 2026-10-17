@@ -90,6 +90,12 @@ def run_import_background(log_id, file_path, company_id, user_id, platform):
 
     finally:
         log.save()
+        # New orders may answer customer tax invoice requests that were waiting
+        try:
+            from .utils_tax_request import rematch_open_requests
+            rematch_open_requests()
+        except Exception as e:
+            print(f"Tax request re-match failed: {e}")
         # Clean up temp file
         import os
         if os.path.exists(file_path):

@@ -53,10 +53,12 @@ class SellingChannel(models.Model):
     code = models.CharField(max_length=50, unique=True)
     description = models.TextField(blank=True)
     is_active = models.BooleanField(default=True)
+    sort_order = models.PositiveIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
     
     class Meta:
         db_table = 'selling_channels'
+        ordering = ['sort_order', 'name']
     
     def __str__(self):
         return self.name
@@ -1059,3 +1061,63 @@ def _delete_bug_report_file(sender, instance, **kwargs):
     f = instance.file if sender is BugReportAttachment else instance.image
     if f:
         f.delete(save=False)
+
+
+# ---------------------------------------------------------------------------
+# Customer tax invoice requests (public form, no login)
+# ---------------------------------------------------------------------------
+
+class TaxInvoiceRequest(models.Model):
+    """A customer's request for a full tax invoice, matched to imported orders by order ID."""
+    CUSTOMER_TYPE_CHOICES = [('PERSON', 'บุคคลธรรมดา'), ('COMPANY', 'นิติบุคคล')]
+    STATUS_CHOICES = [
+        ('NEW', 'รอ Match ออเดอร์'),
+        ('MATCHED', 'พบออเดอร์แล้ว'),
+        ('ISSUED', 'ออกเอกสารแล้ว'),
+        ('REJECTED', 'ยกเลิก/ปฏิเสธ'),
+    ]
+    # Still waiting on the accountant; a resubmit for the same order updates these
+    OPEN_STATUSES = ('NEW', 'MATCHED')
+
+    customer_type = models.CharField(max_length=10, choices=CUSTOMER_TYPE_CHOICES, default='PERSON', verbose_name='ประเภทผู้เสียภาษี')
+    name = models.CharField(max_length=200, verbose_name='ชื่อ / นามบริษัท')
+    tax_id = models.CharField(max_length=13, verbose_name='เลขประจำตัวผู้เสียภาษี')
+    is_head_office = models.BooleanField(default=True, verbose_name='สำนักงานใหญ่')
+    branch_number = models.CharField(max_length=5, blank=True, default='', verbose_name='สาขาที่')
+    phone = models.CharField(max_length=20, verbose_name='เบอร์โทรที่ติดต่อได้')
+    email = models.EmailField(verbose_name='E-mail')
+    address_no = models.CharField(max_length=255, verbose_name='ที่อยู่เลขที่')
+    subdistrict = models.CharField(max_length=100, verbose_name='ตำบล / แขวง')
+    district = models.CharField(max_length=100, verbose_name='อำเภอ / เขต')
+    province = models.CharField(max_length=100, verbose_name='จังหวัด')
+    postcode = models.CharField(max_length=5, verbose_name='รหัสไปรษณีย์')
+    channel = models.ForeignKey(SellingChannel, on_delete=models.PROTECT, related_name='tax_requests', verbose_name='ช่องทางการสั่งซื้อ')
+    order_id = models.CharField(max_length=100, db_index=True, verbose_name='หมายเลขออเดอร์')
+
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='NEW')
+    invoices = models.ManyToManyField('Invoice', blank=True, related_name='tax_requests')
+    matched_at = models.DateTimeField(null=True, blank=True)
+    staff_note = models.TextField(blank=True, verbose_name='หมายเหตุ')
+    submitted_ip = models.GenericIPAddressField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+
+    class Meta:
+        db_table = 'tax_invoice_requests'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.order_id} — {self.name}"
+
+    @property
+    def branch_label(self):
+        return 'สำนักงานใหญ่' if self.is_head_office else f'สาขาที่ {self.branch_number}'
+
+    @property
+    def full_address(self):
+        # Bangkok uses แขวง/เขต; elsewhere ตำบล/อำเภอ
+        bkk = 'กรุงเทพ' in self.province
+        return (f"{self.address_no} {'แขวง' if bkk else 'ตำบล'}{self.subdistrict} "
+                f"{'เขต' if bkk else 'อำเภอ'}{self.district} "
+                f"{'' if bkk else 'จังหวัด'}{self.province} {self.postcode}")
