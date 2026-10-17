@@ -1,0 +1,89 @@
+{% extends "staff/base.html" %}
+{% load humanize %}
+{% block title %}สรุปเอกสารซื้อ{% endblock %}
+{% block page_title %}สรุปเอกสารซื้อ (VAT){% endblock %}
+
+{% block content %}
+<div class="container-fluid px-4 pb-4">
+  <form method="get" class="card shadow-sm mb-3">
+    <div class="card-body row g-2 align-items-end">
+      <div class="col-md-4">
+        <label class="form-label small mb-1">ค้นหา</label>
+        <input type="text" name="q" value="{{ f.q }}" class="form-control form-control-sm" placeholder="เลขที่เอกสาร / ชื่อสินค้า / Serial">
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small mb-1">ประเภทผู้จำหน่าย</label>
+        <select name="vat_status" class="form-select form-select-sm">
+          {% for key, label in vat_status_choices %}<option value="{{ key }}" {% if f.vat_status == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-4">
+        <label class="form-label small mb-1">วันที่ซื้อ</label>
+        <div class="input-group input-group-sm">
+          <input type="date" name="date_from" value="{{ f.date_from }}" class="form-control">
+          <input type="date" name="date_to" value="{{ f.date_to }}" class="form-control">
+        </div>
+      </div>
+      <div class="col-md-2 d-flex gap-2">
+        <button class="btn btn-sm btn-primary flex-fill">ค้นหา</button>
+        <a href="?" class="btn btn-sm btn-outline-secondary">ล้าง</a>
+      </div>
+    </div>
+  </form>
+
+  <div class="row g-3 mb-3">
+    <div class="col-sm-4"><div class="card shadow-sm border-0"><div class="card-body"><div class="text-muted small">จำนวนเอกสาร</div><div class="fs-4 fw-bold">{{ n_docs|intcomma }}</div></div></div></div>
+    <div class="col-sm-4"><div class="card shadow-sm border-0"><div class="card-body"><div class="text-muted small">จำนวนรายการ (Serial)</div><div class="fs-4 fw-bold">{{ n_items|intcomma }}</div></div></div></div>
+    <div class="col-sm-4"><div class="card shadow-sm border-0"><div class="card-body"><div class="text-muted small">ยอดซื้อรวม</div><div class="fs-4 fw-bold">{{ total|floatformat:2|intcomma }}</div></div></div></div>
+  </div>
+
+  <div class="d-flex justify-content-between align-items-center mb-2">
+    <div class="small text-muted">กดที่แถวเพื่อดูรายการ Serial</div>
+    {% include "staff/_downloads.html" %}
+  </div>
+
+  <div class="card shadow-sm">
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0">
+        <thead class="table-light">
+          <tr><th>วันที่</th><th>เลขที่เอกสาร</th><th>ผู้จำหน่าย</th><th class="text-center">บริษัท VAT</th><th class="text-center">จำนวน</th><th class="text-end">ยอดรวม</th></tr>
+        </thead>
+        <tbody>
+          {% for d in docs %}
+          <tr data-bs-toggle="collapse" data-bs-target="#doc{{ d.pk }}" style="cursor: pointer;">
+            <td class="small text-nowrap">{{ d.date|date:"d/m/Y" }}</td>
+            <td class="fw-semibold">{{ d.document_no }}</td>
+            <td class="small">{{ d.supplier_name }}</td>
+            <td class="text-center">{% if d.is_vat %}<span class="badge bg-success">VAT</span>{% else %}<span class="badge bg-secondary">-</span>{% endif %}</td>
+            <td class="text-center">{{ d.item_count }}</td>
+            <td class="text-end">{{ d.total_buy|default:0|floatformat:2|intcomma }}</td>
+          </tr>
+          <tr class="collapse" id="doc{{ d.pk }}">
+            <td colspan="6" class="bg-light">
+              <table class="table table-sm table-bordered bg-white mb-0">
+                <thead><tr><th>Serial No</th><th>ชื่อสินค้า</th><th class="text-end">ราคาซื้อ</th><th>วิธีชำระ(เข้า)</th><th>ธนาคาร(เข้า)</th><th class="text-center">สถานะขาย</th></tr></thead>
+                <tbody>
+                  {% for it in d.item_list %}
+                  <tr>
+                    <td class="small">{{ it.serial_no }}</td>
+                    <td class="small">{{ it.product_name }}</td>
+                    <td class="text-end">{{ it.purchase_price|floatformat:2|intcomma }}</td>
+                    <td class="small">{{ it.payment_method_in|default:"—" }}</td>
+                    <td class="small">{{ it.bank_in|default:"—" }}</td>
+                    <td class="text-center">{% if it.sold %}<span class="badge bg-success">ขายแล้ว</span>{% else %}<span class="badge bg-warning text-dark">ยังไม่ขาย</span>{% endif %}</td>
+                  </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="6" class="text-center text-muted py-4">ไม่มีรายการ</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% include "staff/_pager.html" %}
+</div>
+{% endblock %}

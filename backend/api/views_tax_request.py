@@ -13,14 +13,16 @@ from django.views.decorators.http import require_POST
 
 from .forms import TaxInvoiceRequestForm
 from .models import Invoice, SellingChannel, TaxInvoiceRequest
+from .utils_table_export import export_table
 from .utils_tax_request import is_admin_staff, match_request, rematch_open_requests
 
 SUBMITS_PER_HOUR = 10
 
 # Two views of the same requests: the staff portal and the accounting app
 PORTALS = {
+    # Staff portal is read-only: no rematch, status or note changes
     'staff': {'base': 'staff/base.html', 'list': 'staff_tax_request_list', 'detail': 'staff_tax_request_detail',
-              'rematch': 'staff_tax_request_rematch'},
+              'rematch': None},
     'acc': {'base': 'base.html', 'list': 'tax_request_list', 'detail': 'tax_request_detail',
             'rematch': 'tax_request_rematch'},
 }
@@ -123,18 +125,34 @@ def _list(request, portal):
         qs = qs.filter(created_at__date__gte=date_from)
     if date_to:
         qs = qs.filter(created_at__date__lte=date_to)
+    fmt = request.GET.get('export')
+    if fmt in ('xlsx', 'pdf'):
+        return _export(request, qs, fmt)
     counts = dict(TaxInvoiceRequest.objects.values_list('status').annotate(n=Count('id')))
     return render(request, 'tax_request/list.html', {
         'base_template': PORTALS[portal]['base'], 'urls': PORTALS[portal], 'portal': portal,
-        'requests': qs[:500], 'status_choices': TaxInvoiceRequest.STATUS_CHOICES,
+        'requests': qs[:500], 'export_params': request.GET.urlencode(), 'status_choices': TaxInvoiceRequest.STATUS_CHOICES,
         'status_counts': [(k, label, counts.get(k, 0)) for k, label in TaxInvoiceRequest.STATUS_CHOICES],
         'channels': SellingChannel.objects.all(),
         'f': {'q': q, 'status': status, 'channel': channel, 'date_from': date_from, 'date_to': date_to},
     })
 
 
+def _export(request, qs, fmt):
+    headers = [('วันที่ส่ง', 'c'), ('หมายเลขออเดอร์', 'l'), ('ช่องทาง', 'l'), ('ประเภท', 'c'), ('ชื่อ / นามบริษัท', 'l'),
+               ('เลขผู้เสียภาษี', 'l'), ('สาขา', 'c'), ('เบอร์โทร', 'l'), ('E-mail', 'l'), ('ที่อยู่', 'l'),
+               ('เอกสารที่ Match', 'l'), ('สถานะ', 'c'), ('หมายเหตุ', 'l')]
+    rows = [[r.created_at, r.order_id, r.channel.name, r.get_customer_type_display(), r.name, r.tax_id,
+             r.branch_label, r.phone, r.email, r.full_address,
+             ', '.join(i.invoice_number for i in r.invoices.all()), r.get_status_display(), r.staff_note]
+            for r in qs]
+    return export_table(request, fmt, 'Tax_Invoice_Requests', 'คำขอใบกำกับภาษีจากลูกค้า', headers, rows)
+
+
 def _detail(request, pk, portal):
     req = get_object_or_404(TaxInvoiceRequest.objects.select_related('channel', 'updated_by'), pk=pk)
+    if request.method == 'POST' and portal == 'staff':
+        return HttpResponseForbidden()
     if request.method == 'POST':
         action = request.POST.get('action')
         if action == 'rematch':
@@ -177,12 +195,6 @@ def staff_tax_request_list(request):
 @staff_portal_required
 def staff_tax_request_detail(request, pk):
     return _detail(request, pk, 'staff')
-
-
-@require_POST
-@staff_portal_required
-def staff_tax_request_rematch(request):
-    return _rematch(request, 'staff')
 
 
 @accounting_required

@@ -154,16 +154,33 @@ class TestPortals:
             resp = client.get(url)
             assert resp.status_code == 302 and resp['Location'].endswith('/staff/'), url
 
-    def test_staff_can_list_and_update(self, client, staff_member, form_data):
+    def test_staff_can_list_but_not_change(self, client, staff_member, form_data):
         _submit(client, form_data)
         req = TaxInvoiceRequest.objects.get()
         client.force_login(staff_member)
         assert client.get('/staff/').status_code == 200
         body = client.get('/staff/tax-requests/?q=2510').content.decode()
-        assert '2510ABC' in body
-        client.post(f'/staff/tax-requests/{req.pk}/', {'status': 'ISSUED', 'staff_note': 'ส่งอีเมลแล้ว'})
+        assert '2510ABC' in body and 'Match อีกครั้ง' not in body
+        detail = client.get(f'/staff/tax-requests/{req.pk}/').content.decode()
+        assert 'name="staff_note"' not in detail
+        assert client.post(f'/staff/tax-requests/{req.pk}/', {'status': 'ISSUED'}).status_code == 403
         req.refresh_from_db()
-        assert req.status == 'ISSUED' and req.updated_by == staff_member
+        assert req.status == 'NEW'
+
+    def test_accounting_can_update(self, auth_client, user, form_data, client):
+        _submit(client, form_data)
+        req = TaxInvoiceRequest.objects.get()
+        auth_client.post(f'/invoices/tax-requests/{req.pk}/', {'status': 'ISSUED', 'staff_note': 'ส่งอีเมลแล้ว'})
+        req.refresh_from_db()
+        assert req.status == 'ISSUED' and req.updated_by == user
+
+    def test_staff_downloads(self, client, staff_member, form_data):
+        _submit(client, form_data)
+        client.force_login(staff_member)
+        resp = client.get('/staff/tax-requests/?status=NEW&export=xlsx')
+        assert resp['Content-Type'].startswith('application/vnd.openxmlformats')
+        resp = client.get('/staff/tax-requests/?export=pdf')
+        assert resp['Content-Type'] == 'application/pdf' and resp.content.startswith(b'%PDF')
 
     def test_staff_detail_hides_amounts(self, client, staff_member, form_data):
         InvoiceFactory(platform_order_id='2510ABC')

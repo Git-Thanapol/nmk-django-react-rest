@@ -5,17 +5,40 @@
 {% block content %}
 <div class="container-fluid px-4 pb-4">
   <div class="row g-3">
-    <div class="col-sm-6 col-lg-4">
-      <a href="{% url 'staff_tax_request_list' %}" class="card shadow-sm border-0 text-decoration-none h-100">
+    {% url 'staff_purchase_list' as u1 %}{% url 'staff_vat_buy_summary' as u2 %}{% url 'staff_vat_stock' as u3 %}{% url 'staff_tax_request_list' as u4 %}
+    <div class="col-sm-6 col-lg-3">
+      <a href="{{ u1 }}" class="card shadow-sm border-0 text-decoration-none h-100">
+        <div class="card-body d-flex align-items-center gap-3">
+          <i class="bi bi-cart-check text-primary" style="font-size: 2.4rem;"></i>
+          <div><div class="fw-bold text-dark fs-5">รายการซื้อเข้า</div><div class="text-muted small">สินค้าที่ซื้อ ขายแล้ว คงเหลือ ไฟล์แนบ</div></div>
+        </div>
+      </a>
+    </div>
+    <div class="col-sm-6 col-lg-3">
+      <a href="{{ u2 }}" class="card shadow-sm border-0 text-decoration-none h-100">
+        <div class="card-body d-flex align-items-center gap-3">
+          <i class="bi bi-file-earmark-text text-primary" style="font-size: 2.4rem;"></i>
+          <div><div class="fw-bold text-dark fs-5">สรุปเอกสารซื้อ</div><div class="text-muted small">เอกสารซื้อ VAT และรายการ Serial</div></div>
+        </div>
+      </a>
+    </div>
+    <div class="col-sm-6 col-lg-3">
+      <a href="{{ u3 }}" class="card shadow-sm border-0 text-decoration-none h-100">
+        <div class="card-body d-flex align-items-center gap-3">
+          <i class="bi bi-box-seam text-primary" style="font-size: 2.4rem;"></i>
+          <div><div class="fw-bold text-dark fs-5">VAT คงเหลือ</div><div class="text-muted small">รุ่นที่ยังมี / ไม่มี VAT คงเหลือ</div></div>
+        </div>
+      </a>
+    </div>
+    <div class="col-sm-6 col-lg-3">
+      <a href="{{ u4 }}" class="card shadow-sm border-0 text-decoration-none h-100">
         <div class="card-body d-flex align-items-center gap-3">
           <i class="bi bi-person-vcard text-primary" style="font-size: 2.4rem;"></i>
-          <div>
-            <div class="fw-bold text-dark fs-5">คำขอใบกำกับภาษี</div>
-            <div class="text-muted">รอดำเนินการ {{ tax_new }} รายการ</div>
-          </div>
+          <div><div class="fw-bold text-dark fs-5">คำขอใบกำกับภาษี</div><div class="text-muted small">รอดำเนินการ {{ tax_new }} รายการ</div></div>
         </div>
       </a>
     </div>
   </div>
+  <p class="text-muted small mt-3 mb-0"><i class="bi bi-eye me-1"></i>ทุกหน้าในส่วนนี้ดูและดาวน์โหลดได้อย่างเดียว</p>
 </div>
 {% endblock %}

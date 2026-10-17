@@ -1,0 +1,118 @@
+{% extends "staff/base.html" %}
+{% block title %}รายการซื้อเข้า{% endblock %}
+{% block page_title %}สรุปรายการซื้อเข้า{% endblock %}
+
+{% block content %}
+<div class="container-fluid px-4 pb-4">
+  <form method="get" class="card shadow-sm mb-3">
+    <div class="card-body row g-2 align-items-end">
+      <div class="col-md-3">
+        <label class="form-label small mb-1">ค้นหา</label>
+        <input type="text" name="q" value="{{ f.q }}" class="form-control form-control-sm" placeholder="เลขที่ใบซื้อ / ผู้ขาย / สินค้า / SKU">
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small mb-1">บริษัท</label>
+        <select name="company" class="form-select form-select-sm">
+          <option value="">ทั้งหมด</option>
+          {% for c in companies %}<option value="{{ c.pk }}" {% if f.company == c.pk|stringformat:"s" %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small mb-1">สถานะ</label>
+        <select name="status" class="form-select form-select-sm">
+          <option value="">ทั้งหมด (ไม่รวมยกเลิก)</option>
+          {% for key, label in status_choices %}<option value="{{ key }}" {% if f.status == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small mb-1">วันที่ซื้อ</label>
+        <div class="input-group input-group-sm">
+          <input type="date" name="date_from" value="{{ f.date_from }}" class="form-control">
+          <input type="date" name="date_to" value="{{ f.date_to }}" class="form-control">
+        </div>
+      </div>
+      <div class="col-md-2 d-flex gap-2">
+        <button class="btn btn-sm btn-primary flex-fill">ค้นหา</button>
+        <a href="?" class="btn btn-sm btn-outline-secondary">ล้าง</a>
+      </div>
+    </div>
+  </form>
+
+  <div class="d-flex justify-content-between align-items-center mb-2">
+    <div class="small text-muted">กดที่แถวเพื่อดูรายการสินค้าและไฟล์แนบ</div>
+    {% include "staff/_downloads.html" %}
+  </div>
+
+  <div class="card shadow-sm">
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0">
+        <thead class="table-light">
+          <tr>
+            <th>วันที่</th><th>เลขที่ใบซื้อ</th><th>บริษัท</th><th>ผู้ขาย</th><th class="text-center">สินค้า</th>
+            <th class="text-center">ขายแล้ว / ซื้อ</th><th class="text-end">ยอดรวม</th><th class="text-center">ไฟล์แนบ</th><th>สถานะ</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for po in page %}
+          {% with items=po.purchase_items.all files=po.attachments.all %}
+          <tr data-bs-toggle="collapse" data-bs-target="#po{{ po.pk }}" style="cursor: pointer;">
+            <td class="small text-nowrap">{{ po.order_date|date:"d/m/Y" }}</td>
+            <td class="fw-semibold">{{ po.po_number }}{% if po.vendor_invoice_number %}<div class="small text-muted">{{ po.vendor_invoice_number }}</div>{% endif %}</td>
+            <td class="small">{{ po.company.name }}</td>
+            <td class="small">{{ po.vendor.name }}</td>
+            <td class="text-center">{{ items|length }}</td>
+            <td class="text-center small">
+              {{ po.sold_qty }} / {{ po.bought_qty }}
+            </td>
+            <td class="text-end">{{ po.total_amount|floatformat:2 }}</td>
+            <td class="text-center">{% if files %}<i class="bi bi-paperclip"></i> {{ files|length }}{% else %}<span class="text-muted">—</span>{% endif %}</td>
+            <td>
+              {% if po.status == 'PAID' %}<span class="badge bg-success">{{ po.get_status_display }}</span>
+              {% elif po.status == 'PENDING_REVIEW' %}<span class="badge bg-warning text-dark">{{ po.get_status_display }}</span>
+              {% else %}<span class="badge bg-secondary">{{ po.get_status_display }}</span>{% endif %}
+            </td>
+          </tr>
+          <tr class="collapse" id="po{{ po.pk }}">
+            <td colspan="9" class="bg-light">
+              <div class="row g-3">
+                <div class="col-lg-8">
+                  <table class="table table-sm table-bordered bg-white mb-0">
+                    <thead><tr><th>รหัสสินค้า</th><th>ชื่อสินค้า</th><th class="text-end">ซื้อ</th><th class="text-end">ขายแล้ว</th><th class="text-end">คงเหลือ</th><th class="text-end">ราคาทุน/หน่วย</th><th class="text-end">รวม</th></tr></thead>
+                    <tbody>
+                      {% for it in items %}
+                      <tr>
+                        <td class="small">{{ it.product.sku }}</td>
+                        <td class="small">{{ it.product.name }}</td>
+                        <td class="text-end">{{ it.quantity }}</td>
+                        <td class="text-end">{{ it.sold_qty }}</td>
+                        <td class="text-end {% if it.remaining_quantity %}fw-semibold text-primary{% else %}text-muted{% endif %}">{{ it.remaining_quantity }}</td>
+                        <td class="text-end">{{ it.unit_cost|floatformat:2 }}</td>
+                        <td class="text-end">{{ it.total_price|floatformat:2 }}</td>
+                      </tr>
+                      {% empty %}
+                      <tr><td colspan="7" class="text-center text-muted">ไม่มีรายการสินค้า</td></tr>
+                      {% endfor %}
+                    </tbody>
+                  </table>
+                </div>
+                <div class="col-lg-4">
+                  <div class="fw-semibold small mb-1">ไฟล์แนบ</div>
+                  {% for a in files %}
+                    <div><a href="{{ a.file.url }}" target="_blank" class="small"><i class="bi bi-file-earmark me-1"></i>{{ a.file.name|cut:"purchase_attachments/" }}</a></div>
+                  {% empty %}<div class="small text-muted">ไม่มีไฟล์แนบ</div>{% endfor %}
+                  {% if po.notes %}<div class="fw-semibold small mt-2">หมายเหตุ</div><div class="small" style="white-space: pre-line;">{{ po.notes }}</div>{% endif %}
+                </div>
+              </div>
+            </td>
+          </tr>
+          {% endwith %}
+          {% empty %}
+          <tr><td colspan="9" class="text-center text-muted py-4">ไม่มีรายการ</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% include "staff/_pager.html" %}
+</div>
+{% endblock %}

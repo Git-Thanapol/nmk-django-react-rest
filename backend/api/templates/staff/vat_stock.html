@@ -1,0 +1,88 @@
+{% extends "staff/base.html" %}
+{% load humanize %}
+{% block title %}VAT คงเหลือ{% endblock %}
+{% block page_title %}สรุป VAT ซื้อ-ขาย: รุ่นสินค้าที่มี / ไม่มี VAT คงเหลือ{% endblock %}
+
+{% block content %}
+<div class="container-fluid px-4 pb-4">
+  <form method="get" class="card shadow-sm mb-3">
+    <div class="card-body row g-2 align-items-end">
+      <div class="col-md-4">
+        <label class="form-label small mb-1">ค้นหา</label>
+        <input type="text" name="q" value="{{ f.q }}" class="form-control form-control-sm" placeholder="รุ่นสินค้า / Serial">
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small mb-1">ประเภทผู้จำหน่าย</label>
+        <select name="vat_status" class="form-select form-select-sm">
+          {% for key, label in vat_status_choices %}<option value="{{ key }}" {% if f.vat_status == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small mb-1">VAT คงเหลือ</label>
+        <select name="stock" class="form-select form-select-sm">
+          <option value="">ทั้งหมด</option>
+          <option value="has" {% if f.stock == 'has' %}selected{% endif %}>ยังมี VAT คงเหลือ</option>
+          <option value="none" {% if f.stock == 'none' %}selected{% endif %}>ไม่มี VAT คงเหลือ</option>
+        </select>
+      </div>
+      <div class="col-md-2 d-flex gap-2">
+        <button class="btn btn-sm btn-primary flex-fill">ค้นหา</button>
+        <a href="?" class="btn btn-sm btn-outline-secondary">ล้าง</a>
+      </div>
+    </div>
+  </form>
+
+  <div class="row g-3 mb-3">
+    <div class="col-6 col-md-3"><div class="card shadow-sm border-0"><div class="card-body"><div class="text-muted small">รุ่นสินค้าทั้งหมด</div><div class="fs-4 fw-bold">{{ n_models|intcomma }}</div></div></div></div>
+    <div class="col-6 col-md-3"><div class="card shadow-sm border-0"><div class="card-body"><div class="text-muted small">ยังมี VAT คงเหลือ</div><div class="fs-4 fw-bold text-primary">{{ n_with|intcomma }} รุ่น</div></div></div></div>
+    <div class="col-6 col-md-3"><div class="card shadow-sm border-0"><div class="card-body"><div class="text-muted small">ไม่มี VAT คงเหลือ</div><div class="fs-4 fw-bold text-secondary">{{ n_without|intcomma }} รุ่น</div></div></div></div>
+    <div class="col-6 col-md-3"><div class="card shadow-sm border-0"><div class="card-body"><div class="text-muted small">Serial คงเหลือรวม</div><div class="fs-4 fw-bold">{{ n_remaining|intcomma }} เครื่อง</div></div></div></div>
+  </div>
+
+  <div class="small text-muted mb-2">"ขายแล้ว" = พบ Serial นี้ในข้อมูลขาย · กดที่แถวเพื่อดู Serial ที่ยังคงเหลือ</div>
+
+  <div class="card shadow-sm">
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0">
+        <thead class="table-light">
+          <tr><th>รุ่นสินค้า</th><th class="text-center">ซื้อเข้า</th><th class="text-center">ขายแล้ว</th><th class="text-center">คงเหลือ</th><th class="text-end">ทุนคงเหลือ</th><th class="text-center">สถานะ</th></tr>
+        </thead>
+        <tbody>
+          {% for m in rows %}
+          <tr {% if m.remaining %}data-bs-toggle="collapse" data-bs-target="#m{{ forloop.counter }}" style="cursor: pointer;"{% endif %}>
+            <td class="fw-semibold">{{ m.name }}</td>
+            <td class="text-center">{{ m.bought }}</td>
+            <td class="text-center">{{ m.sold }}</td>
+            <td class="text-center fw-bold {% if m.remaining %}text-primary{% else %}text-muted{% endif %}">{{ m.remaining|length }}</td>
+            <td class="text-end">{% if m.remaining %}{{ m.cost|floatformat:2|intcomma }}{% else %}—{% endif %}</td>
+            <td class="text-center">{% if m.remaining %}<span class="badge bg-primary">มี VAT คงเหลือ</span>{% else %}<span class="badge bg-secondary">ไม่มี VAT คงเหลือ</span>{% endif %}</td>
+          </tr>
+          {% if m.remaining %}
+          <tr class="collapse" id="m{{ forloop.counter }}">
+            <td colspan="6" class="bg-light">
+              <table class="table table-sm table-bordered bg-white mb-0">
+                <thead><tr><th>Serial No</th><th>วันที่ซื้อ</th><th>เลขที่เอกสาร</th><th>ผู้จำหน่าย</th><th class="text-end">ราคาซื้อ</th></tr></thead>
+                <tbody>
+                  {% for it in m.remaining %}
+                  <tr>
+                    <td class="small">{{ it.serial_no }}</td>
+                    <td class="small">{{ it.vat_order.date|date:"d/m/Y" }}</td>
+                    <td class="small">{{ it.vat_order.document_no }}</td>
+                    <td class="small">{{ it.vat_order.supplier_name }}</td>
+                    <td class="text-end">{{ it.purchase_price|floatformat:2|intcomma }}</td>
+                  </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </td>
+          </tr>
+          {% endif %}
+          {% empty %}
+          <tr><td colspan="6" class="text-center text-muted py-4">ไม่มีรายการ</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

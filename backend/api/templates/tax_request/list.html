@@ -18,10 +18,14 @@
       <a href="/tax-invoice-request/" target="_blank" class="btn btn-sm btn-outline-primary">
         <i class="bi bi-box-arrow-up-right me-1"></i>เปิดฟอร์มลูกค้า
       </a>
+      <a href="?{{ export_params }}{% if export_params %}&{% endif %}export=xlsx" class="btn btn-sm btn-outline-success"><i class="bi bi-file-earmark-excel me-1"></i>Excel</a>
+      <a href="?{{ export_params }}{% if export_params %}&{% endif %}export=pdf" class="btn btn-sm btn-outline-danger"><i class="bi bi-file-earmark-pdf me-1"></i>PDF</a>
+      {% if urls.rematch %}
       <form method="post" action="{% url urls.rematch %}" class="m-0">
         {% csrf_token %}
         <button class="btn btn-sm btn-outline-success"><i class="bi bi-arrow-repeat me-1"></i>Match อีกครั้ง</button>
       </form>
+      {% endif %}
     </div>
   </div>
 

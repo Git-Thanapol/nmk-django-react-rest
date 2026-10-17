@@ -1,5 +1,5 @@
 from django.urls import path
-from . import views, views_tax_request
+from . import views, views_staff, views_tax_request
 from django.contrib import admin
 from django.conf import settings
 from django.conf.urls.static import static
@@ -69,7 +69,9 @@ urlpatterns = [
     path('staff/', views_tax_request.staff_home, name='staff_home'),
     path('staff/tax-requests/', views_tax_request.staff_tax_request_list, name='staff_tax_request_list'),
     path('staff/tax-requests/<int:pk>/', views_tax_request.staff_tax_request_detail, name='staff_tax_request_detail'),
-    path('staff/tax-requests/rematch/', views_tax_request.staff_tax_request_rematch, name='staff_tax_request_rematch'),
+    path('staff/purchases/', views_staff.staff_purchase_list, name='staff_purchase_list'),
+    path('staff/vat-buy-summary/', views_staff.staff_vat_buy_summary, name='staff_vat_buy_summary'),
+    path('staff/vat-stock/', views_staff.staff_vat_stock, name='staff_vat_stock'),
 
     # --- Bug / Feature Reports ---
     path('bug-reports/', views.bug_report_list, name='bug_report_list'),
