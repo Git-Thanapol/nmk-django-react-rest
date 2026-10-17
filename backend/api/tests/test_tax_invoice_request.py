@@ -179,3 +179,16 @@ class TestPortals:
 
     def test_portal_requires_login(self, client):
         assert client.get('/staff/').status_code == 302
+
+
+@pytest.mark.django_db
+def test_login_returns_to_next(client, staff_member):
+    assert client.get('/staff/')['Location'] == '/login/?next=/staff/'
+    staff_member.set_password('pw12345!')
+    staff_member.save()
+    resp = client.post('/login/', {'username': staff_member.username, 'password': 'pw12345!',
+                                   'next': '/staff/tax-requests/'})
+    assert resp['Location'] == '/staff/tax-requests/'
+    resp = client.post('/login/', {'username': staff_member.username, 'password': 'pw12345!',
+                                   'next': 'https://evil.example/'})
+    assert resp['Location'].endswith('/staff/')
