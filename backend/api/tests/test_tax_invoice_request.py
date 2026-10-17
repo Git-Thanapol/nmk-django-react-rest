@@ -209,3 +209,26 @@ def test_login_returns_to_next(client, staff_member):
     resp = client.post('/login/', {'username': staff_member.username, 'password': 'pw12345!',
                                    'next': 'https://evil.example/'})
     assert resp['Location'].endswith('/staff/')
+
+
+@pytest.mark.django_db
+class TestPostcodeLookup:
+    def test_no_login_needed_and_lists_every_place(self, client):
+        r = client.get(URL + 'postcode/', {'code': '10110'})
+        assert r.status_code == 200
+        names = {x['subdistrict'] for x in r.json()['results']}
+        assert {'คลองเตย', 'คลองตัน'} <= names
+        assert all(x['province'] == 'กรุงเทพมหานคร' for x in r.json()['results'])
+
+    @pytest.mark.parametrize('code', ['99999', '1011', 'abcde', ''])
+    def test_unknown_or_bad_code_is_empty(self, client, code):
+        assert client.get(URL + 'postcode/', {'code': code}).json() == {'results': []}
+
+    def test_admin_staff_may_use_it(self, client, staff_member):
+        client.force_login(staff_member)
+        r = client.get(URL + 'postcode/', {'code': '50000'})
+        assert r.status_code == 200 and r.json()['results']
+
+    def test_form_has_autofill(self, client):
+        html = client.get(URL).content.decode()
+        assert 'pc-picks' in html and 'postcode/' in html

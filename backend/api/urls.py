@@ -64,6 +64,7 @@ urlpatterns = [
 
     # --- Customer tax invoice request (public, no login) ---
     path('tax-invoice-request/', views_tax_request.tax_request_public, name='tax_request_public'),
+    path('tax-invoice-request/postcode/', views_tax_request.tax_request_postcode, name='tax_request_postcode'),
 
     # --- Admin staff portal (no accounting access) ---
     path('staff/', views_tax_request.staff_home, name='staff_home'),

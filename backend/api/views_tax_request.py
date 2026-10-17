@@ -1,13 +1,15 @@
 """Customer tax invoice requests: public form, admin-staff portal and accounting list."""
+import json
 from datetime import timedelta
-from functools import wraps
+from functools import lru_cache, wraps
+from pathlib import Path
 
 from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
 from django.db.models import Count, Q
-from django.http import HttpResponseForbidden
+from django.http import HttpResponseForbidden, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
@@ -60,6 +62,20 @@ def tax_request_public(request):
 
     _save_request(form, ip)
     return redirect(f"{request.path}?done=1")
+
+
+@lru_cache(maxsize=1)
+def _postcodes():
+    # {"10110": [[subdistrict, district, province], ...]}, from jquery.Thailand.js raw_database
+    with open(Path(__file__).parent / 'data' / 'thai_postcodes.json', encoding='utf-8') as fh:
+        return json.load(fh)
+
+
+def tax_request_postcode(request):
+    """Address autofill for the public form: places that use this postcode."""
+    code = request.GET.get('code', '').strip()
+    rows = _postcodes().get(code, []) if len(code) == 5 and code.isdigit() else []
+    return JsonResponse({'results': [{'subdistrict': s, 'district': d, 'province': p} for s, d, p in rows]})
 
 
 def _save_request(form, ip):

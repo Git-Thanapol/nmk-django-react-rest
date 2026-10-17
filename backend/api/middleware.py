@@ -3,7 +3,7 @@ from django.shortcuts import redirect
 from .utils_tax_request import is_admin_staff
 
 # Pages an admin-staff user may open outside the /staff/ portal
-STAFF_ALLOWED_URL_NAMES = {'login', 'logout', 'tax_request_public'}
+STAFF_ALLOWED_URL_NAMES = {'login', 'logout', 'tax_request_public', 'tax_request_postcode'}
 
 
 class StaffPortalMiddleware:
