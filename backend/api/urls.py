@@ -67,6 +67,8 @@ urlpatterns = [
 
     # --- Admin staff portal (no accounting access) ---
     path('staff/', views_tax_request.staff_home, name='staff_home'),
+    path('staff/login/', views_tax_request.staff_login, name='staff_login'),
+    path('staff/logout/', views_tax_request.staff_logout, name='staff_logout'),
     path('staff/tax-requests/', views_tax_request.staff_tax_request_list, name='staff_tax_request_list'),
     path('staff/tax-requests/<int:pk>/', views_tax_request.staff_tax_request_detail, name='staff_tax_request_detail'),
     path('staff/purchases/', views_staff.staff_purchase_list, name='staff_purchase_list'),

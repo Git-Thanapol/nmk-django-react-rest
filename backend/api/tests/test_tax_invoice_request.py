@@ -200,7 +200,7 @@ class TestPortals:
 
 @pytest.mark.django_db
 def test_login_returns_to_next(client, staff_member):
-    assert client.get('/staff/')['Location'] == '/login/?next=/staff/'
+    assert client.get('/staff/')['Location'] == '/staff/login/?next=/staff/'
     staff_member.set_password('pw12345!')
     staff_member.save()
     resp = client.post('/login/', {'username': staff_member.username, 'password': 'pw12345!',

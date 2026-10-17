@@ -83,3 +83,37 @@ class TestVat:
 def test_staff_cannot_use_accounting_vat_pages(staff_client):
     for url in ('/vat-tracking/', '/vat-buy-summary/', '/api/vat/report/', '/purchases/'):
         assert staff_client.get(url)['Location'].endswith('/staff/'), url
+
+
+@pytest.mark.django_db
+class TestStaffLogin:
+    @pytest.fixture
+    def member(self):
+        u = UserFactory()
+        u.set_password('pw12345!')
+        u.save()
+        u.groups.add(Group.objects.get(name=STAFF_GROUP))
+        return u
+
+    def test_portal_sends_logged_out_users_to_staff_login(self, client):
+        assert client.get('/staff/purchases/')['Location'] == '/staff/login/?next=/staff/purchases/'
+        body = client.get('/staff/login/').content.decode()
+        assert 'NMK Staff' in body and 'เข้าสู่ระบบสำหรับพนักงานแอดมิน' in body
+
+    def test_login_lands_on_staff_home_or_next(self, client, member):
+        resp = client.post('/staff/login/', {'username': member.username, 'password': 'pw12345!'})
+        assert resp['Location'].endswith('/staff/')
+        client.logout()
+        resp = client.post('/staff/login/', {'username': member.username, 'password': 'pw12345!', 'next': '/staff/vat-stock/'})
+        assert resp['Location'] == '/staff/vat-stock/'
+
+    def test_bad_password_and_unsafe_next(self, client, member):
+        body = client.post('/staff/login/', {'username': member.username, 'password': 'nope'}).content.decode()
+        assert 'ไม่ถูกต้อง' in body
+        resp = client.post('/staff/login/', {'username': member.username, 'password': 'pw12345!', 'next': 'https://evil.example/'})
+        assert resp['Location'].endswith('/staff/')
+
+    def test_logout_returns_to_staff_login(self, client, member):
+        client.force_login(member)
+        assert client.get('/staff/logout/')['Location'].endswith('/staff/login/')
+        assert client.get('/staff/')['Location'].startswith('/staff/login/')

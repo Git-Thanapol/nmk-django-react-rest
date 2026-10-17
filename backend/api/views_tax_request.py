@@ -3,12 +3,14 @@ from datetime import timedelta
 from functools import wraps
 
 from django.contrib import messages
+from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
 from django.db.models import Count, Q
 from django.http import HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from .forms import TaxInvoiceRequestForm
@@ -88,10 +90,13 @@ def _save_request(form, ip):
 
 # ─── Lists for staff portal and accounting ───────────────────────────────────
 
+STAFF_LOGIN_URL = '/staff/login/'
+
+
 def staff_portal_required(view):
     """Logged in; admin staff and accounting users may both use the portal."""
     @wraps(view)
-    @login_required
+    @login_required(login_url=STAFF_LOGIN_URL)
     def wrapped(request, *args, **kwargs):
         return view(request, *args, **kwargs)
     return wrapped
@@ -178,6 +183,30 @@ def _rematch(request, portal):
     n = rematch_open_requests()
     messages.info(request, f'Match ได้เพิ่ม {n} คำขอ' if n else 'ไม่มีคำขอที่ Match ได้เพิ่ม')
     return redirect(PORTALS[portal]['list'])
+
+
+def staff_login(request):
+    """The staff portal's own login page; lands on the staff homepage."""
+    next_url = request.POST.get('next') or request.GET.get('next') or ''
+    if not url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
+        next_url = ''
+    if request.user.is_authenticated and request.method != 'POST':
+        return redirect(next_url or 'staff_home')
+    error = ''
+    if request.method == 'POST':
+        user = authenticate(request, username=request.POST.get('username', ''),
+                            password=request.POST.get('password', ''))
+        if user is not None:
+            login(request, user)
+            return redirect(next_url or 'staff_home')
+        error = 'Username หรือ Password ไม่ถูกต้อง'
+    return render(request, 'staff/login.html', {'error': error, 'next': next_url,
+                                                'username': request.POST.get('username', '')})
+
+
+def staff_logout(request):
+    logout(request)
+    return redirect('staff_login')
 
 
 @staff_portal_required

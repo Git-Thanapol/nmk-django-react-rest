@@ -28,7 +28,7 @@
           <li class="nav-item"><a class="nav-link {% if '/staff/tax-requests/' in request.path %}active{% endif %}" href="{% url 'staff_tax_request_list' %}">คำขอใบกำกับภาษี</a></li>
         </ul>
         <span class="navbar-text me-3"><i class="bi bi-person-circle me-1"></i>{{ request.user.get_full_name|default:request.user.username }}</span>
-        <a class="btn btn-sm btn-outline-light" href="{% url 'logout' %}">ออกจากระบบ</a>
+        <a class="btn btn-sm btn-outline-light" href="{% url 'staff_logout' %}">ออกจากระบบ</a>
       </div>
     </div>
   </nav>
