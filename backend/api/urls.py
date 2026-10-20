@@ -72,6 +72,8 @@ urlpatterns = [
     path('staff/logout/', views_tax_request.staff_logout, name='staff_logout'),
     path('staff/tax-requests/', views_tax_request.staff_tax_request_list, name='staff_tax_request_list'),
     path('staff/tax-requests/<int:pk>/', views_tax_request.staff_tax_request_detail, name='staff_tax_request_detail'),
+    path('staff/tax-requests/<int:pk>/invoice/<int:invoice_pk>/pdf/', views_tax_request.staff_tax_request_invoice_pdf,
+         name='staff_tax_request_invoice_pdf'),
     path('staff/purchases/', views_staff.staff_purchase_list, name='staff_purchase_list'),
     path('staff/vat-buy-summary/', views_staff.staff_vat_buy_summary, name='staff_vat_buy_summary'),
     path('staff/vat-stock/', views_staff.staff_vat_stock, name='staff_vat_stock'),

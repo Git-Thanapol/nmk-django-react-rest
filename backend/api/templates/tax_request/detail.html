@@ -39,7 +39,7 @@
         </div>
         <div class="card-body p-0">
           <table class="table table-sm mb-0">
-            <thead class="table-light"><tr><th>เลขที่เอกสาร</th><th>บริษัท</th><th>วันที่</th><th>ลูกค้าในเอกสาร</th>{% if portal == 'acc' %}<th class="text-end">ยอดรวม</th><th></th>{% endif %}</tr></thead>
+            <thead class="table-light"><tr><th>เลขที่เอกสาร</th><th>บริษัท</th><th>วันที่</th><th>ลูกค้าในเอกสาร</th><th class="text-end">ยอดรวม</th><th></th></tr></thead>
             <tbody>
               {% for inv in invoices %}
               <tr>
@@ -47,13 +47,15 @@
                 <td class="small">{{ inv.company.name }}</td>
                 <td class="small">{{ inv.invoice_date|date:"d/m/Y" }}</td>
                 <td class="small">{{ inv.vendor.name|default:"—" }}</td>
-                {% if portal == 'acc' %}
                 <td class="text-end">{{ inv.grand_total|floatformat:2 }}</td>
                 <td class="text-nowrap">
+                  {% if portal == 'acc' %}
                   <a href="{% url 'invoice_edit' inv.pk %}" target="_blank" class="btn btn-sm btn-outline-secondary">แก้ไข</a>
                   <a href="{% url 'invoice_pdf' inv.pk %}" target="_blank" class="btn btn-sm btn-outline-danger">PDF</a>
+                  {% else %}
+                  <a href="{% url 'staff_tax_request_invoice_pdf' req.pk inv.pk %}" class="btn btn-sm btn-outline-danger"><i class="bi bi-file-earmark-pdf me-1"></i>ดาวน์โหลด PDF ใบกำกับภาษี</a>
+                  {% endif %}
                 </td>
-                {% endif %}
               </tr>
               {% empty %}
               <tr><td colspan="6" class="text-center text-muted py-3">ยังไม่พบออเดอร์นี้ในระบบ (ระบบจะ Match ให้อัตโนมัติหลังนำเข้าไฟล์คำสั่งซื้อ)</td></tr>

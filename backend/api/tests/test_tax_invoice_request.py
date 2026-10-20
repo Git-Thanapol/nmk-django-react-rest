@@ -182,12 +182,24 @@ class TestPortals:
         resp = client.get('/staff/tax-requests/?export=pdf')
         assert resp['Content-Type'] == 'application/pdf' and resp.content.startswith(b'%PDF')
 
-    def test_staff_detail_hides_amounts(self, client, staff_member, form_data):
-        InvoiceFactory(platform_order_id='2510ABC')
+    def test_staff_downloads_matched_tax_invoice_pdf(self, client, staff_member, form_data):
+        inv = InvoiceFactory(platform_order_id='2510ABC', doc_type='RECEIPT', status='UNPRINTED')
+        other = InvoiceFactory(platform_order_id='OTHER')
         _submit(client, form_data)
+        req = TaxInvoiceRequest.objects.get()
         client.force_login(staff_member)
-        body = client.get(f'/staff/tax-requests/{TaxInvoiceRequest.objects.get().pk}/').content.decode()
-        assert 'ยอดรวม' not in body and '/invoice/' not in body
+        pdf_url = f'/staff/tax-requests/{req.pk}/invoice/{inv.pk}/pdf/'
+        body = client.get(f'/staff/tax-requests/{req.pk}/').content.decode()
+        assert pdf_url in body and '/edit' not in body
+        assert pdf_url in client.get('/staff/tax-requests/').content.decode()
+
+        resp = client.get(pdf_url)
+        assert resp['Content-Type'] == 'application/pdf' and resp.content.startswith(b'%PDF')
+        # Staff only view: the document is not marked printed
+        inv.refresh_from_db()
+        assert not inv.is_printed and inv.status == 'UNPRINTED'
+        # Only documents matched to this request
+        assert client.get(f'/staff/tax-requests/{req.pk}/invoice/{other.pk}/pdf/').status_code == 404
 
     def test_accounting_list(self, auth_client, form_data, client):
         _submit(client, form_data)

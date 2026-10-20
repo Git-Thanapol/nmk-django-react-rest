@@ -242,6 +242,15 @@ def staff_tax_request_detail(request, pk):
     return _detail(request, pk, 'staff')
 
 
+@staff_portal_required
+def staff_tax_request_invoice_pdf(request, pk, invoice_pk):
+    """Tax invoice PDF of a document matched to this request. Viewing does not mark it printed."""
+    from .views import invoice_pdf_response
+    req = get_object_or_404(TaxInvoiceRequest, pk=pk)
+    invoice = get_object_or_404(req.invoices.select_related('company', 'vendor', 'source'), pk=invoice_pk)
+    return invoice_pdf_response(request, invoice, mark_printed=False)
+
+
 @accounting_required
 def tax_request_list(request):
     return _list(request, 'acc')

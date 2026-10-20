@@ -1847,15 +1847,21 @@ def _render_sales_doc_pdf(request, context, lines):
 @login_required
 def invoice_pdf_view(request, pk):
     invoice = get_object_or_404(Invoice.objects.select_related('company', 'vendor', 'source'), pk=pk)
+    return invoice_pdf_response(request, invoice)
+
+
+def invoice_pdf_response(request, invoice, mark_printed=True):
+    """The sales document PDF. The staff portal passes mark_printed=False: it only views."""
     is_abbreviated = invoice.doc_type == 'ABBREVIATED' or (invoice.doc_type == 'RECEIPT' and bool(request.GET.get('abbr')))
 
-    if not invoice.is_printed:
-        invoice.is_printed = True
-        # Only an unprinted document becomes billed; cancelled/converted stay as they are
-        if invoice.status == 'UNPRINTED':
-            invoice.status = 'BILLED'
-    invoice.print_datetime = timezone.now()
-    invoice.save(update_fields=['is_printed', 'print_datetime', 'status'])
+    if mark_printed:
+        if not invoice.is_printed:
+            invoice.is_printed = True
+            # Only an unprinted document becomes billed; cancelled/converted stay as they are
+            if invoice.status == 'UNPRINTED':
+                invoice.status = 'BILLED'
+        invoice.print_datetime = timezone.now()
+        invoice.save(update_fields=['is_printed', 'print_datetime', 'status'])
 
     lines = [{
         'code': (it.product.sku if it.product else it.sku) or '-',

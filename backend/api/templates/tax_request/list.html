@@ -89,7 +89,7 @@
             <td class="small">{{ r.phone }}</td>
             <td class="small">
               {% for inv in r.invoices.all %}
-                {% if portal == 'acc' %}<a href="{% url 'invoice_edit' inv.pk %}" target="_blank">{{ inv.invoice_number }}</a>{% else %}{{ inv.invoice_number }}{% endif %}{% if not forloop.last %}, {% endif %}
+                {% if portal == 'acc' %}<a href="{% url 'invoice_edit' inv.pk %}" target="_blank">{{ inv.invoice_number }}</a>{% else %}<a href="{% url 'staff_tax_request_invoice_pdf' r.pk inv.pk %}" title="ดาวน์โหลด PDF ใบกำกับภาษี"><i class="bi bi-file-earmark-pdf"></i> {{ inv.invoice_number }}</a>{% endif %}{% if not forloop.last %}, {% endif %}
               {% empty %}<span class="text-muted">—</span>{% endfor %}
             </td>
             <td>
