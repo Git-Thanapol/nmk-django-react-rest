@@ -281,6 +281,15 @@ class TestInvoiceCalculateTotals:
         InvoiceItemFactory(invoice=inv, product=p, quantity=1, unit_price=Decimal("1000"))
         inv.refresh_from_db()
         assert inv.grand_total == Decimal("900.00")
+        # VAT is on the value after discount: 900 - 900/1.07 (ticket #17)
+        assert inv.tax_amount == Decimal("58.88")
+
+    def test_tax_excluded_discount_before_vat(self):
+        inv = InvoiceFactory(tax_include=False, tax_percent=Decimal("7"), discount_amount=Decimal("100"))
+        p = ProductFactory(company=inv.company)
+        InvoiceItemFactory(invoice=inv, product=p, quantity=1, unit_price=Decimal("1000"))
+        inv.refresh_from_db()
+        assert inv.tax_amount == Decimal("63.00") and inv.grand_total == Decimal("963.00")
 
     def test_profit_margin_property(self):
         po = PurchaseOrderFactory()

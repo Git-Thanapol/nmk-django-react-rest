@@ -457,21 +457,18 @@ class Invoice(models.Model):
         # Helper to convert to Decimal for math safety
         t_percent = Decimal(str(self.tax_percent))
         divisor = Decimal(1) + (t_percent / Decimal(100))
+        # VAT is on the value after discount. Shipping is no longer billed on sales.
+        after_discount = self.subtotal - Decimal(str(self.discount_amount or 0))
 
         if self.tax_include:
-            # Reverse Calc: Tax = Subtotal - (Subtotal / 1.07)
-            # FIX: Use Decimal arithmetic
-            self.tax_amount = self.subtotal - (self.subtotal / divisor)
+            # Reverse Calc: NET = after discount, Tax = NET - (NET / 1.07)
+            self.grand_total = after_discount
+            self.tax_amount = (after_discount - after_discount / divisor).quantize(Decimal('0.01'))
         else:
-            # Forward Calc
-            self.tax_amount = self.subtotal * (t_percent / Decimal(100))
+            # Forward Calc: PRE-VAT = after discount, NET = PRE-VAT + Tax
+            self.tax_amount = (after_discount * t_percent / Decimal(100)).quantize(Decimal('0.01'))
+            self.grand_total = after_discount + self.tax_amount
 
-        # Shipping is no longer billed on sales (tracked as other expenses)
-        if self.tax_include:
-            self.grand_total = self.subtotal - self.discount_amount
-        else:
-            self.grand_total = self.subtotal + self.tax_amount - self.discount_amount
-            
         self.save()
     
     def get_item_count(self):

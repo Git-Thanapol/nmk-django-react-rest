@@ -367,7 +367,7 @@
                             </tr>
                             {% endfor %}
                             <tr class="totals-bg">
-                                <td class="text-right">ยอดเงินสุทธิ<span class="en">Net Total</span></td>
+                                <td class="text-right">ยอดเงินสุทธิ<span class="en">{{ net_en|default:"Net Total" }}</span></td>
                                 <td class="text-right">{{ net_total|floatformat:2|intcomma }}</td>
                             </tr>
                         </table>

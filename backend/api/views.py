@@ -1868,11 +1868,14 @@ def invoice_pdf_view(request, pk):
         'doc_title': _doc_title(invoice, is_abbreviated),
         'title_small': is_abbreviated or invoice.doc_type == 'DEPOSIT',
         'info_rows': _doc_info_rows(invoice),
+        # รวมเป็นเงิน = value before VAT, after discount, so the rows add up to the net
         'totals_rows': [
-            ('รวมเป็นเงิน', invoice.subtotal), ('ส่วนลด', invoice.discount_amount),
+            ('ส่วนลด', invoice.discount_amount),
+            ('รวมเป็นเงิน', invoice.grand_total - invoice.tax_amount),
             (f'ภาษีมูลค่าเพิ่ม {invoice.tax_percent:.0f}%', invoice.tax_amount),
         ],
         'net_total': invoice.grand_total,
+        'net_en': 'Net Value',
         'show_payment': True,
         'remark_note': invoice.notes,
         'sig_labels': OFFER_SIGNATURES if invoice.doc_type in ('QUOTATION', 'BILLING') else SALE_SIGNATURES,

@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from django import forms
 from django.forms import inlineformset_factory
 from django.utils import timezone
@@ -245,7 +247,7 @@ class InvoiceForm(forms.ModelForm):
         model = Invoice
         fields = [
             'doc_type', 'invoice_number', 'vendor', 'invoice_date', 'platform_name', 'company',
-            'status', 'tax_include', 'tax_percent', 'notes', 
+            'status', 'tax_include', 'tax_percent', 'discount_amount', 'notes',
             'tax_sender_date', 'tax_sequence_number', 'saleperson', 'payment_terms', 'due_date'
         ]
         widgets = {
@@ -297,12 +299,16 @@ class InvoiceForm(forms.ModelForm):
             self.fields['doc_type'].disabled = True
         # Older clients post no type: they mean a receipt / tax invoice
         self.fields['doc_type'].required = False
+        self.fields['discount_amount'].required = False
         # CONVERTED is set by the system when a later document takes over
         if self.instance.status != 'CONVERTED':
             self.fields['status'].choices = [c for c in self.fields['status'].choices if c[0] != 'CONVERTED']
 
     def clean(self):
         cleaned = super().clean()
+        # No discount posted: keep the saved one (0 for a new document)
+        if cleaned.get('discount_amount') is None:
+            cleaned['discount_amount'] = self.instance.discount_amount or Decimal('0')
         number = (cleaned.get('invoice_number') or '').strip()
         company = cleaned.get('company') or Company.objects.first()
         doc_type = cleaned.get('doc_type') or self.instance.doc_type or 'RECEIPT'

@@ -298,3 +298,41 @@ def test_english_labels():
     for t, _ in Invoice.DOC_TYPE_CHOICES:
         for label, _v in _doc_info_rows(Invoice(doc_type=t, invoice_number='X')):
             assert to_english(label), label
+
+
+class TestPdfSummary:
+    """Ticket #17: รวมเป็นเงิน is the value before VAT; credit notes deduct only what was returned."""
+
+    def _ctx(self, auth_client, url):
+        from unittest import mock
+        with mock.patch('api.views.render_to_string', return_value='<p></p>') as rts:
+            auth_client.get(url)
+        return rts.call_args[0][1]
+
+    @pytest.mark.parametrize('doc_type', ['QUOTATION', 'BILLING', 'DELIVERY', 'DEPOSIT', 'RECEIPT', 'ABBREVIATED'])
+    def test_sub_total_is_before_vat_after_discount(self, auth_client, company, doc_type):
+        rows = [{'sku': 'X', 'item_name': 'x', 'unit_price': '36900.00'}]
+        auth_client.post('/invoices/', _doc(company, doc_type, 'D1', rows, discount_amount='27200.00'))
+        inv = Invoice.objects.get()
+        ctx = self._ctx(auth_client, f'/invoice/{inv.pk}/pdf/')
+        assert ctx['totals_rows'] == [('ส่วนลด', Decimal('27200.00')), ('รวมเป็นเงิน', Decimal('9065.42')),
+                                      ('ภาษีมูลค่าเพิ่ม 7%', Decimal('634.58'))]
+        assert ctx['net_total'] == Decimal('9700.00') and ctx['net_en'] == 'Net Value'
+
+    def test_partial_credit_note_deducts_only_returned(self, auth_client, company, batch):
+        rows = [_ap4(batch, qty=2), {'sku': 'B', 'item_name': 'b', 'unit_price': '1070.00'}]
+        auth_client.post('/invoices/', _doc(company, 'RECEIPT', 'IV1', rows))
+        inv = Invoice.objects.get()
+        inv.status = 'BILLED'
+        inv.save(update_fields=['status'])
+        item = inv.invoice_items.get(product=batch.product)
+        auth_client.post('/invoices/credit-notes/new/', {
+            'invoice': inv.pk, 'credit_note_number': 'RT1', 'issue_date': '2026-10-20', 'reason': 'x',
+            'saleperson': '', 'tax_sequence_number': '', 'tax_sender_date': '', 'notes': '',
+            f'qty_{item.pk}': '1', f'price_{item.pk}': '3800.00'})
+        cn = SalesCreditNote.objects.get()
+        rows = dict(self._ctx(auth_client, f'/invoices/credit-notes/{cn.pk}/pdf/')['totals_rows'])
+        # Original 7600 + 1070 = 8670 incl. VAT → 8102.80; one AP4 returned 3800 → 3551.40
+        assert rows['ยอดรวมตามใบกำกับเดิม'] == Decimal('8102.80')
+        assert rows['คงเหลือที่เป็นผลต่าง'] == Decimal('3551.40')
+        assert rows['ยอดรวมตามใบกำกับที่ถูกต้อง'] == Decimal('4551.40')
