@@ -1,5 +1,5 @@
 from django.urls import path
-from . import views, views_staff, views_tax_request
+from . import views, views_staff, views_stock_match, views_tax_request
 from django.contrib import admin
 from django.conf import settings
 from django.conf.urls.static import static
@@ -37,6 +37,9 @@ urlpatterns = [
     path('invoices/tax-requests/', views_tax_request.tax_request_list, name='tax_request_list'),
     path('invoices/tax-requests/<int:pk>/', views_tax_request.tax_request_detail, name='tax_request_detail'),
     path('invoices/tax-requests/rematch/', views_tax_request.tax_request_rematch, name='tax_request_rematch'),
+    path('invoices/stock-matching/', views_stock_match.stock_match, name='stock_match'),
+    path('invoices/stock-matching/history/', views_stock_match.stock_match_history, name='stock_match_history'),
+    path('invoices/stock-matching/undo/<int:pk>/', views_stock_match.stock_match_undo, name='stock_match_undo'),
     path('invoice/sync-google-sheet/', views.sync_google_sheet_requests, name='invoice_sync_google_sheet'),
 
     # --- Vendors ---

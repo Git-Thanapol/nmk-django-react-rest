@@ -119,6 +119,14 @@
           </a>
 
           <a
+            class="nav-link {% if '/invoices/stock-matching/' in request.path %}active{% endif %}"
+            href="{% url 'stock_match' %}"
+            style="padding-left: 2.2rem; font-size: 0.9em;"
+          >
+            <i class="bi bi-link-45deg me-2"></i>จับคู่สินค้ากับสต็อก
+          </a>
+
+          <a
             class="nav-link {% if request.path == '/transaction_list/' %}active{% endif %}"
             href="{% url 'transaction_list' %}"
           >

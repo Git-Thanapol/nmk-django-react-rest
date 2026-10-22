@@ -1,0 +1,213 @@
+{% extends "base.html" %}
+{% load humanize %}
+{% block title %}จับคู่สินค้ากับสต็อก{% endblock %}
+{% block page_title %}จับคู่สินค้าในบิลออนไลน์กับสต็อกจริง{% endblock %}
+
+{% block content %}
+<div class="container-fluid px-4 py-3">
+  <div class="d-flex justify-content-between align-items-center mb-2">
+    <div class="small text-muted">
+      บิลออนไลน์ที่ "สมบูรณ์" และยังไม่ออกใบกำกับภาษี · เลือกรายการทางซ้าย แล้วเลือกสินค้าที่<b>จัดส่งจริง</b>ทางขวา
+    </div>
+    <a href="{% url 'stock_match_history' %}" class="btn btn-sm btn-outline-secondary"><i class="bi bi-clock-history me-1"></i>ประวัติการจับคู่ / ยกเลิก</a>
+  </div>
+
+  <form method="get" class="card shadow-sm mb-3">
+    <div class="card-body row g-2 align-items-end">
+      <div class="col-md-3">
+        <label class="form-label small mb-1">ค้นหาบิล</label>
+        <input type="text" name="q" value="{{ f.q }}" class="form-control form-control-sm" placeholder="เลขออเดอร์ / ชื่อสินค้าในแพลตฟอร์ม / SKU">
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small mb-1">แพลตฟอร์ม</label>
+        <select name="platform" class="form-select form-select-sm">
+          <option value="">ทั้งหมด</option>
+          {% for p in platforms %}<option value="{{ p }}" {% if f.platform == p %}selected{% endif %}>{{ p }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small mb-1">บริษัท</label>
+        <select name="company" class="form-select form-select-sm">
+          <option value="">ทั้งหมด</option>
+          {% for c in companies %}<option value="{{ c.pk }}" {% if f.company == c.pk|stringformat:"s" %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small mb-1">วันที่บิล</label>
+        <div class="input-group input-group-sm">
+          <input type="date" name="date_from" value="{{ f.date_from }}" class="form-control">
+          <input type="date" name="date_to" value="{{ f.date_to }}" class="form-control">
+        </div>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small mb-1">สถานะการผูกสต็อก</label>
+        <select name="link" class="form-select form-select-sm">
+          {% for key, label in link_choices %}<option value="{{ key }}" {% if f.link == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small mb-1">ค้นหาสต็อก (ขวา)</label>
+        <input type="text" name="sq" value="{{ f.sq }}" class="form-control form-control-sm" placeholder="ชื่อสินค้า / รหัสสินค้า">
+      </div>
+      <div class="col-md-2 d-flex gap-2">
+        <button class="btn btn-sm btn-primary flex-fill">ค้นหา</button>
+        <a href="?" class="btn btn-sm btn-outline-secondary">ล้าง</a>
+      </div>
+    </div>
+  </form>
+
+  <form method="post" id="match-form">
+    {% csrf_token %}
+    <input type="hidden" name="back" value="{{ back }}">
+    <div class="row g-3">
+      <!-- Left: online sale lines -->
+      <div class="col-lg-7">
+        <div class="card shadow-sm">
+          <div class="card-header bg-white d-flex justify-content-between align-items-center">
+            <span class="fw-semibold">รายการในบิลออนไลน์ <span class="text-muted small">({{ page.paginator.count|intcomma }} รายการ)</span></span>
+            <span class="small">เลือกแล้ว <b id="n-lines">0</b> รายการ</span>
+          </div>
+          <div class="table-responsive">
+            <table class="table table-sm table-hover align-middle mb-0">
+              <thead class="table-light">
+                <tr>
+                  <th style="width: 32px;"><input type="checkbox" class="form-check-input" id="check-all" title="เลือกทั้งหน้า"></th>
+                  <th>วันที่ / ออเดอร์</th><th>สินค้าในแพลตฟอร์ม</th><th class="text-center">จำนวน</th>
+                  <th class="text-end">ยอดขายสุทธิ</th><th>ผูกสต็อกอยู่</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for it in page %}
+                <tr>
+                  <td><input type="checkbox" class="form-check-input line-check" name="lines" value="{{ it.pk }}" data-name="{{ it.item_name|default:''|striptags }}"></td>
+                  <td class="small text-nowrap">
+                    {{ it.invoice.invoice_date|date:"d/m/Y" }}
+                    <div class="text-muted">{{ it.invoice.platform_name }}</div>
+                    <a href="{% url 'invoice_edit' it.invoice_id %}" target="_blank">{{ it.invoice.platform_order_id|default:it.invoice.invoice_number }}</a>
+                  </td>
+                  <td class="small">
+                    {{ it.item_name|default:"—" }}
+                    {% if it.sku %}<div class="text-muted">{{ it.sku }}</div>{% endif %}
+                  </td>
+                  <td class="text-center">{{ it.quantity }}</td>
+                  <td class="text-end small">{{ it.net|floatformat:2|intcomma }}</td>
+                  <td class="small">
+                    {% if it.purchase_item %}
+                      <span class="badge bg-success">{{ it.product.sku }}</span>
+                      <div class="text-muted">ทุน {{ it.purchase_item.unit_cost|floatformat:2|intcomma }}</div>
+                    {% elif it.product %}
+                      <span class="badge bg-warning text-dark">{{ it.product.sku }} (ยังไม่ตัดสต็อก)</span>
+                    {% else %}
+                      <span class="badge bg-secondary">ยังไม่ผูก</span>
+                    {% endif %}
+                    {% if it.n_logs %}<div><a href="{% url 'stock_match_history' %}?q={{ it.invoice.platform_order_id|default:it.invoice.invoice_number|urlencode }}" class="small">ประวัติ {{ it.n_logs }}</a></div>{% endif %}
+                  </td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="6" class="text-center text-muted py-4">ไม่มีรายการ</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        {% if page.has_other_pages %}
+        <nav class="mt-2"><ul class="pagination pagination-sm mb-0">
+          {% if page.has_previous %}<li class="page-item"><a class="page-link" href="?{{ params }}&page={{ page.previous_page_number }}">ก่อนหน้า</a></li>{% endif %}
+          <li class="page-item disabled"><span class="page-link">หน้า {{ page.number }} / {{ page.paginator.num_pages }}</span></li>
+          {% if page.has_next %}<li class="page-item"><a class="page-link" href="?{{ params }}&page={{ page.next_page_number }}">ถัดไป</a></li>{% endif %}
+        </ul></nav>
+        {% endif %}
+      </div>
+
+      <!-- Right: stock on hand -->
+      <div class="col-lg-5">
+        <div class="card shadow-sm" style="position: sticky; top: 1rem;">
+          <div class="card-header bg-white fw-semibold">สต็อกคงเหลือ <span class="text-muted small">(ต้นทุนตาม FIFO = batch ที่จะถูกตัดก่อน)</span></div>
+          <div style="max-height: 45vh; overflow-y: auto;">
+            <table class="table table-sm align-middle mb-0">
+              <thead class="table-light" style="position: sticky; top: 0;">
+                <tr><th style="width: 32px;"></th><th>สินค้า</th><th class="text-center">คงเหลือ</th><th class="text-end">ต้นทุน FIFO</th></tr>
+              </thead>
+              <tbody>
+                {% for s in stock %}
+                <tr>
+                  <td><input type="radio" class="form-check-input" name="product" value="{{ s.product.pk }}" id="p{{ s.product.pk }}" data-label="{{ s.product.sku }} {{ s.product.name }}"></td>
+                  <td class="small">
+                    <label for="p{{ s.product.pk }}" class="fw-semibold">{{ s.product.sku }}</label>
+                    <div>{{ s.product.name }}</div>
+                    {% if s.batches|length > 1 %}
+                    <details class="text-muted"><summary>{{ s.batches|length }} batch</summary>
+                      {% for b in s.batches %}<div>{{ b.purchase_order.po_number }} · {{ b.purchase_order.order_date|date:"d/m/Y" }} · เหลือ {{ b.remaining_quantity }} · ทุน {{ b.unit_cost|floatformat:2|intcomma }}</div>{% endfor %}
+                    </details>
+                    {% endif %}
+                  </td>
+                  <td class="text-center">{{ s.remaining }}</td>
+                  <td class="text-end small">{{ s.fifo_cost|floatformat:2|intcomma }}</td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="4" class="text-center text-muted py-4">ไม่พบสต็อกคงเหลือ</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          <div class="card-body border-top">
+            <label class="form-label small mb-1">เหตุผล <span class="text-danger">*</span></label>
+            <select name="reason" id="reason" class="form-select form-select-sm mb-2" required>
+              <option value="">— เลือกเหตุผล —</option>
+              {% for key, label in reasons %}<option value="{{ key }}" {% if key in note_required %}data-note="1"{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+            <label class="form-label small mb-1">หมายเหตุ / หลักฐาน <span id="note-req" class="text-danger" style="display: none;">*</span></label>
+            <input type="text" name="note" id="note" maxlength="500" class="form-control form-control-sm mb-1" placeholder="เช่น แชทลูกค้า 12/10 ขอเปลี่ยนเป็นสีดำ, IMEI ที่จัดส่ง">
+            <div class="form-text mb-2">ต้องระบุเมื่อเลือก "ลูกค้าเปลี่ยนรุ่น/สีทางแชท" หรือ "อื่นๆ" หรือเมื่อต้นทุนสูงกว่ายอดขายสุทธิของบิล</div>
+            <button type="submit" id="confirm-btn" class="btn btn-primary w-100" disabled>
+              <i class="bi bi-check2-circle me-1"></i>ยืนยันการจับคู่และอัปเดตบิล
+            </button>
+            <div class="form-text">ระบบตัดสต็อกจาก batch เก่าสุดที่มีพอ (FIFO) และบันทึกประวัติไว้ ยกเลิกได้ที่หน้าประวัติ</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </form>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  (function () {
+    const form = document.getElementById('match-form');
+    const checks = () => [...form.querySelectorAll('.line-check')];
+    const btn = document.getElementById('confirm-btn');
+    const reason = document.getElementById('reason');
+    const note = document.getElementById('note');
+
+    function refresh() {
+      const n = checks().filter(c => c.checked).length;
+      document.getElementById('n-lines').textContent = n;
+      const product = form.querySelector('input[name="product"]:checked');
+      const needNote = reason.selectedOptions[0] && reason.selectedOptions[0].dataset.note === '1';
+      document.getElementById('note-req').style.display = needNote ? '' : 'none';
+      note.required = needNote;
+      btn.disabled = !(n && product && reason.value);
+    }
+    form.addEventListener('change', refresh);
+    note.addEventListener('input', refresh);
+    document.getElementById('check-all').addEventListener('change', e => {
+      checks().forEach(c => { c.checked = e.target.checked; });
+      refresh();
+    });
+
+    form.addEventListener('submit', e => {
+      const picked = checks().filter(c => c.checked);
+      // Several lines at once only when they are the same platform item
+      if (new Set(picked.map(c => c.dataset.name.trim())).size > 1) {
+        e.preventDefault();
+        alert('เลือกหลายรายการพร้อมกันได้เฉพาะรายการที่ชื่อสินค้าในแพลตฟอร์มเหมือนกัน');
+        return;
+      }
+      const product = form.querySelector('input[name="product"]:checked').dataset.label;
+      if (!confirm(`ผูก ${picked.length} รายการกับ ${product} และตัดสต็อก?`)) e.preventDefault();
+    });
+    refresh();
+  })();
+</script>
+{% endblock %}

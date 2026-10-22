@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% load humanize %}
+{% block title %}ประวัติการจับคู่สต็อก{% endblock %}
+{% block page_title %}ประวัติการจับคู่สินค้ากับสต็อก{% endblock %}
+
+{% block content %}
+<div class="container-fluid px-4 py-3">
+  <div class="d-flex justify-content-between align-items-center gap-2 mb-3">
+    <form method="get" class="d-flex gap-2">
+      <input type="text" name="q" value="{{ q }}" class="form-control form-control-sm" style="width: 280px;" placeholder="เลขออเดอร์ / รหัสสินค้า / ชื่อในแพลตฟอร์ม">
+      <button class="btn btn-sm btn-primary">ค้นหา</button>
+    </form>
+    <a href="{% url 'stock_match' %}" class="btn btn-sm btn-outline-secondary"><i class="bi bi-arrow-left me-1"></i>กลับหน้าจับคู่</a>
+  </div>
+
+  <div class="card shadow-sm">
+    <div class="table-responsive">
+      <table class="table table-sm align-middle mb-0">
+        <thead class="table-light">
+          <tr>
+            <th>เวลา / ผู้ทำ</th><th>ออเดอร์</th><th>ชื่อในแพลตฟอร์ม (เดิม)</th><th>ผูกเดิม</th><th>ผูกใหม่</th>
+            <th class="text-center">จำนวน</th><th class="text-end">ทุน/หน่วย</th><th>เหตุผล / หมายเหตุ</th><th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for log in page %}
+          <tr class="{% if log.undone_at %}text-muted{% endif %}">
+            <td class="small text-nowrap">{{ log.created_at|date:"d/m/Y H:i" }}<div>{{ log.created_by.username }}</div></td>
+            <td class="small"><a href="{% url 'invoice_edit' log.invoice_id %}" target="_blank">{{ log.invoice.platform_order_id|default:log.invoice.invoice_number }}</a></td>
+            <td class="small">{{ log.platform_item_name|default:"—" }}{% if log.platform_sku %}<div class="text-muted">{{ log.platform_sku }}</div>{% endif %}</td>
+            <td class="small">{{ log.old_product.sku|default:"—" }}</td>
+            <td class="small"><span class="fw-semibold">{{ log.new_product.sku }}</span><div class="text-muted">{{ log.new_purchase_item.purchase_order.po_number }}</div></td>
+            <td class="text-center">{{ log.quantity }}</td>
+            <td class="text-end small">{{ log.unit_cost|floatformat:2|intcomma }}</td>
+            <td class="small">{{ log.get_reason_display }}{% if log.note %}<div class="text-muted">{{ log.note }}</div>{% endif %}</td>
+            <td class="text-nowrap">
+              {% if log.undone_at %}
+                <span class="badge bg-secondary">ยกเลิกแล้ว</span>
+                <div class="small">{{ log.undone_at|date:"d/m/Y H:i" }} {{ log.undone_by.username }}</div>
+              {% else %}
+                <form method="post" action="{% url 'stock_match_undo' log.pk %}" class="m-0" onsubmit="return confirm('ยกเลิกการจับคู่นี้และคืนสต็อก?');">
+                  {% csrf_token %}
+                  <button class="btn btn-sm btn-outline-danger"><i class="bi bi-arrow-counterclockwise me-1"></i>ยกเลิก</button>
+                </form>
+              {% endif %}
+            </td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="9" class="text-center text-muted py-4">ยังไม่มีประวัติ</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% if page.has_other_pages %}
+  <nav class="mt-2"><ul class="pagination pagination-sm mb-0">
+    {% if page.has_previous %}<li class="page-item"><a class="page-link" href="?q={{ q|urlencode }}&page={{ page.previous_page_number }}">ก่อนหน้า</a></li>{% endif %}
+    <li class="page-item disabled"><span class="page-link">หน้า {{ page.number }} / {{ page.paginator.num_pages }}</span></li>
+    {% if page.has_next %}<li class="page-item"><a class="page-link" href="?q={{ q|urlencode }}&page={{ page.next_page_number }}">ถัดไป</a></li>{% endif %}
+  </ul></nav>
+  {% endif %}
+</div>
+{% endblock %}

@@ -1118,3 +1118,40 @@ class TaxInvoiceRequest(models.Model):
         return (f"{self.address_no} {'แขวง' if bkk else 'ตำบล'}{self.subdistrict} "
                 f"{'เขต' if bkk else 'อำเภอ'}{self.district} "
                 f"{'' if bkk else 'จังหวัด'}{self.province} {self.postcode}")
+
+
+class StockMatchLog(models.Model):
+    """One link of an online sale line to the stock item actually shipped. Undo puts it back."""
+    REASON_CHOICES = [
+        ('CHAT_CHANGE', 'ลูกค้าเปลี่ยนรุ่น/สีทางแชท'),
+        ('AS_SHIPPED', 'ผูกสินค้าตามที่จัดส่งจริง'),
+        ('NAME_MISMATCH', 'ชื่อในแพลตฟอร์มไม่ตรงกับรหัสสต็อก'),
+        ('OTHER', 'อื่นๆ'),
+    ]
+    # These need a note: which chat / what happened
+    NOTE_REQUIRED = ('CHAT_CHANGE', 'OTHER')
+
+    invoice = models.ForeignKey(Invoice, on_delete=models.CASCADE, related_name='stock_match_logs')
+    invoice_item = models.ForeignKey(InvoiceItem, on_delete=models.CASCADE, related_name='stock_match_logs')
+    # Platform line as imported, kept even if the line changes later
+    platform_sku = models.CharField(max_length=255, blank=True)
+    platform_item_name = models.TextField(blank=True)
+    quantity = models.PositiveIntegerField()
+    old_product = models.ForeignKey('Product', on_delete=models.PROTECT, null=True, blank=True, related_name='+')
+    old_purchase_item = models.ForeignKey(PurchaseItem, on_delete=models.PROTECT, null=True, blank=True, related_name='+')
+    new_product = models.ForeignKey('Product', on_delete=models.PROTECT, related_name='+')
+    new_purchase_item = models.ForeignKey(PurchaseItem, on_delete=models.PROTECT, related_name='+')
+    unit_cost = models.DecimalField(max_digits=10, decimal_places=2)
+    reason = models.CharField(max_length=20, choices=REASON_CHOICES)
+    note = models.CharField(max_length=500, blank=True)
+    created_by = models.ForeignKey('auth.User', on_delete=models.PROTECT, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+    undone_at = models.DateTimeField(null=True, blank=True)
+    undone_by = models.ForeignKey('auth.User', on_delete=models.PROTECT, null=True, blank=True, related_name='+')
+
+    class Meta:
+        db_table = 'stock_match_logs'
+        ordering = ['-created_at', '-id']
+
+    def __str__(self):
+        return f"{self.invoice.invoice_number}: {self.new_product.sku} x {self.quantity}"

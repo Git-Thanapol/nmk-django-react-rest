@@ -14,7 +14,8 @@ import sys
 from .models import (
     Note, Company, SellingChannel, Vendor, Product, 
     PurchaseOrder, PurchaseItem, Invoice, InvoiceItem, 
-    Transaction, CSVImportLog, ProductAlias, ImportLog, WithholdingTaxCert, TaxInvoiceRequest
+    Transaction, CSVImportLog, ProductAlias, ImportLog, WithholdingTaxCert, TaxInvoiceRequest,
+    StockMatchLog
 )
 
 # --- 1. SETTINGS & STYLING ---
@@ -71,6 +72,22 @@ class TaxInvoiceRequestAdmin(admin.ModelAdmin):
     list_filter = ['status', 'channel']
     search_fields = ['order_id', 'name', 'tax_id', 'phone']
     filter_horizontal = ['invoices']
+
+@admin.register(StockMatchLog)
+class StockMatchLogAdmin(admin.ModelAdmin):
+    # Audit trail: read only, changes go through the matching page and its undo
+    list_display = ['created_at', 'invoice', 'new_product', 'quantity', 'reason', 'created_by', 'undone_at']
+    list_filter = ['reason']
+    search_fields = ['invoice__platform_order_id', 'platform_item_name', 'new_product__sku']
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 @admin.register(Vendor)
 class VendorAdmin(admin.ModelAdmin):
