@@ -1263,3 +1263,21 @@ class BankTransaction(models.Model):
 
     def __str__(self):
         return f'{self.account} {self.date} {self.withdrawal or self.deposit}'
+
+
+class BankPendingNote(models.Model):
+    """A note from the old Google Sheet whose statement row is not uploaded yet; applied on import."""
+    account_number = models.CharField(max_length=20, db_index=True)
+    date = models.DateField()
+    time = models.TimeField(null=True, blank=True)
+    amount = models.DecimalField(max_digits=15, decimal_places=2)
+    balance = models.DecimalField(max_digits=15, decimal_places=2)
+    note = models.CharField(max_length=500)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'bank_pending_notes'
+
+    @property
+    def key(self):
+        return (self.account_number, self.date, self.time, self.amount, self.balance)

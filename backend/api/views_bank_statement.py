@@ -16,7 +16,8 @@ from django.views.decorators.http import require_POST
 
 from .models import BankAccount, BankStatementFile, BankTransaction, Company
 from .utils_bank_statement import (
-    BANK_NAMES, balance_gaps, encrypt_password, expand_uploads, import_statement, opening_balance, ordered,
+    BANK_NAMES, StatementError, balance_gaps, document_candidates, encrypt_password, expand_uploads,
+    import_notes, import_statement, opening_balance, ordered,
 )
 from .utils_table_export import export_xlsx
 
@@ -122,6 +123,7 @@ def bank_statement_upload(request):
             'name': note or name, 'ok': r['ok'], 'error': r.get('error', ''), 'already': r.get('already', False),
             'created': r.get('created', False), 'account': str(acc) if acc else '', 'account_id': acc.pk if acc else None,
             'rows': r['rows'], 'new': r['new'], 'dup': r['dup'], 'warnings': r.get('warnings', []),
+            'notes': r.get('notes', 0),
             'period': f'{thai_date(period[0])} - {thai_date(period[1])}' if period[0] else '',
         })
     request.session['bank_upload_results'] = results
@@ -140,6 +142,40 @@ def bank_statement_note(request, pk):
     tx.note_updated_by, tx.note_updated_at = request.user, timezone.now()
     tx.save(update_fields=['note', 'note_updated_by', 'note_updated_at'])
     return JsonResponse({'ok': True, 'note': tx.note})
+
+
+@login_required
+@require_POST
+def bank_notes_import(request):
+    """Notes from the old Google Sheet (xlsx download of the master sheet)."""
+    f = request.FILES.get('notes_file')
+    if not f:
+        messages.error(request, 'กรุณาเลือกไฟล์ Excel ของหมายเหตุ')
+        return redirect('bank_statement_list')
+    try:
+        st = import_notes(f.read(), overwrite=request.POST.get('overwrite') == 'on')
+    except StatementError as e:
+        messages.error(request, str(e))
+        return redirect('bank_statement_list')
+    messages.success(request, f"หมายเหตุในไฟล์ {st['notes']:,} รายการ: ใส่ให้แล้ว {st['applied']:,} รายการ"
+                              + (f", คงหมายเหตุเดิมไว้ {st['kept']:,} รายการ" if st['kept'] else '')
+                              + (f", รอ statement ที่ยังไม่ได้อัปโหลด {st['pending']:,} รายการ (จะใส่ให้เองเมื่ออัปโหลด)" if st['pending'] else ''))
+    return redirect('bank_statement_list')
+
+
+@login_required
+def bank_statement_candidates(request, pk):
+    """Documents whose total is close to this row's amount, for the note."""
+    tx = get_object_or_404(BankTransaction.objects.select_related('account'), pk=pk)
+    try:
+        tol = Decimal(request.GET.get('tol', '5'))
+    except ArithmeticError:
+        tol = Decimal('5')
+    tol = min(max(tol, Decimal('0')), Decimal('50'))
+    rows = document_candidates(tx, tolerance_pct=tol)[:50]
+    return JsonResponse({'amount': f'{(tx.withdrawal if tx.withdrawal is not None else tx.deposit):,.2f}', 'rows': [
+        {**c, 'date': thai_date(c['date']), 'total': f"{c['total']:,.2f}", 'diff': f"{c['diff']:+,.2f}",
+         'exact': c['diff'] == 0} for c in rows]})
 
 
 def _export(request, fmt, f, qs, account):

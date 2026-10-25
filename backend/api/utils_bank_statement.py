@@ -10,7 +10,7 @@ import io
 import re
 import zipfile
 from dataclasses import dataclass, field
-from datetime import date, time
+from datetime import date, time, timedelta
 from decimal import Decimal, InvalidOperation
 
 from django.conf import settings
@@ -451,6 +451,7 @@ def import_statement(name, data, uploaded_by, account=None, password=''):
                 cheque_no=r.cheque[:30], withdrawal=r.withdrawal, deposit=r.deposit, balance=r.balance,
                 description=r.description, seq=base_seq + i))
         BankTransaction.objects.bulk_create(new)
+        result['notes'] = apply_pending_notes(acc, new)
         sf.row_count, sf.new_rows = len(st.rows), len(new)
         sf.warnings = '\n'.join(st.warnings + result['warnings'])
         sf.save()
@@ -486,3 +487,153 @@ def opening_balance(account, start):
     if first:
         return first.balance - (first.deposit or 0) + (first.withdrawal or 0)
     return None
+
+
+# ─── Notes from the old Google Sheet ─────────────────────────────────────────
+
+def _note_key(account_number, d, t, amount, balance):
+    return (account_number, d, t, amount, balance)
+
+
+def read_notes_file(data):
+    """Rows of the old master sheet (Account_Source, Date, Time, Code, Channel, Amount, Balance, Description, Note)
+    → [(key, note)] for rows that carry a note. Raises StatementError on a file that is not that sheet."""
+    import openpyxl
+    try:
+        wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    except Exception as e:
+        raise StatementError('อ่านไฟล์ Excel ไม่ได้ ต้องเป็นไฟล์ .xlsx ที่ดาวน์โหลดจาก Google Sheet') from e
+    rows = list(wb.active.iter_rows(values_only=True))
+    if not rows:
+        raise StatementError('ไฟล์ว่าง')
+    header = [str(h or '').strip() for h in rows[0]]
+    try:
+        cols = {k: header.index(k) for k in ('Date', 'Amount', 'Balance', 'Note')}
+    except ValueError:
+        raise StatementError('ไม่พบคอลัมน์ Date / Amount / Balance / Note ในแถวแรก')
+    acc_col = header.index('Account_Source') if 'Account_Source' in header else None
+    time_col = header.index('Time') if 'Time' in header else None
+
+    out = []
+    for r in rows[1:]:
+        if r is None or len(r) <= cols['Note']:
+            continue
+        note = clean_thai(r[cols['Note']] or '')
+        amount, balance = money(r[cols['Amount']] or ''), money(r[cols['Balance']] or '')
+        if not note or amount is None or balance is None:
+            continue
+        try:
+            d = parse_date(str(r[cols['Date']]).strip()) if not isinstance(r[cols['Date']], date) else r[cols['Date']]
+        except (ValueError, TypeError):
+            continue
+        t_raw = r[time_col] if time_col is not None else ''
+        t = t_raw if isinstance(t_raw, time) else (parse_time(str(t_raw).strip()) if t_raw and str(t_raw).strip() else None)
+        acc = digits(str(r[acc_col]).split('_')[0]) if acc_col is not None and r[acc_col] else ''
+        out.append((_note_key(acc, d, t, abs(amount), balance), note[:500]))
+    return out
+
+
+def import_notes(data, overwrite=False):
+    """Put old-sheet notes on the matching rows; keep the rest until their statements arrive."""
+    from .models import BankPendingNote, BankTransaction
+
+    notes = read_notes_file(data)
+    stats = {'notes': len(notes), 'applied': 0, 'kept': 0, 'pending': 0}
+    if not notes:
+        return stats
+    by_acc = {}
+    for key, note in notes:
+        by_acc.setdefault(key[0], {})[key] = note
+
+    with db_transaction.atomic():
+        for acc_no, keyed in by_acc.items():
+            dates = [k[1] for k in keyed]
+            qs = BankTransaction.objects.filter(account__account_number=acc_no, date__range=[min(dates), max(dates)])
+            if not acc_no:  # sheet without Account_Source: any account
+                qs = BankTransaction.objects.filter(date__range=[min(dates), max(dates)])
+            for tx in qs.select_related('account'):
+                key = _note_key(acc_no, tx.date, tx.time, tx.withdrawal if tx.withdrawal is not None else tx.deposit, tx.balance)
+                note = keyed.pop(key, None)
+                if note is None:
+                    continue
+                if tx.note and not overwrite:
+                    stats['kept'] += 1
+                    continue
+                tx.note = note
+                tx.save(update_fields=['note'])
+                stats['applied'] += 1
+            for key, note in keyed.items():
+                if not key[0]:
+                    continue
+                BankPendingNote.objects.update_or_create(
+                    account_number=key[0], date=key[1], time=key[2], amount=key[3], balance=key[4],
+                    defaults={'note': note})
+                stats['pending'] += 1
+    return stats
+
+
+def apply_pending_notes(account, rows):
+    """Called after a statement import: notes waiting for these rows go on them."""
+    from .models import BankPendingNote
+
+    if not rows:
+        return 0
+    pending = {p.key: p for p in BankPendingNote.objects.filter(
+        account_number=account.account_number, date__range=[min(r.date for r in rows), max(r.date for r in rows)])}
+    if not pending:
+        return 0
+    done = []
+    for tx in rows:
+        p = pending.get(_note_key(account.account_number, tx.date, tx.time,
+                                  tx.withdrawal if tx.withdrawal is not None else tx.deposit, tx.balance))
+        if p and not tx.note:
+            tx.note = p.note
+            tx.save(update_fields=['note'])
+            done.append(p.pk)
+    BankPendingNote.objects.filter(pk__in=done).delete()
+    return len(done)
+
+
+# ─── Documents that match a statement row ────────────────────────────────────
+
+def document_candidates(tx, tolerance_pct=Decimal('5'), days=60):
+    """Purchase orders / expenses (money out) or sales invoices (money in) whose total is close to the row.
+    Sorted by how close the amount is, then by date distance."""
+    from .models import Invoice, PurchaseOrder, Transaction
+
+    amount = tx.withdrawal if tx.withdrawal is not None else tx.deposit
+    if not amount:
+        return []
+    tol = (amount * tolerance_pct / 100).quantize(Decimal('0.01'))
+    lo, hi = amount - tol, amount + tol
+    d0, d1 = tx.date - timedelta(days=days), tx.date + timedelta(days=days)
+    own_company = tx.account.company_id
+    out = []
+
+    def add(kind, label, obj, number, d, party, total, url):
+        out.append({
+            'kind': kind, 'label': label, 'number': number, 'date': d, 'party': party, 'total': total,
+            'diff': total - amount, 'days': abs((d - tx.date).days), 'url': url,
+            'company': str(obj.company) if getattr(obj, 'company', None) else '',
+            'own': obj.company_id == own_company if own_company else False,
+        })
+
+    if tx.withdrawal is not None:
+        pos = (PurchaseOrder.objects.filter(total_amount__range=(lo, hi), order_date__range=(d0, d1))
+               .exclude(status='CANCELLED').select_related('vendor', 'company'))
+        for po in pos:
+            add('PO', 'ใบสั่งซื้อ', po, po.po_number, po.order_date, po.vendor.name, po.total_amount,
+                f'/purchases/edit/{po.pk}/')
+        exps = (Transaction.objects.filter(type='EXPENSE', total_amount__range=(lo, hi), transaction_date__range=(d0, d1))
+                .select_related('vendor', 'company'))
+        for e in exps:
+            add('EXP', 'รายจ่าย', e, e.transaction_number, e.transaction_date,
+                e.vendor.name if e.vendor else (e.description or '')[:60], e.total_amount, f'/transactions/edit/{e.pk}/')
+    else:
+        invs = (Invoice.objects.filter(grand_total__range=(lo, hi), invoice_date__range=(d0, d1))
+                .exclude(status__in=Invoice.STOCK_RELEASED_STATUSES).select_related('vendor', 'company'))
+        for inv in invs:
+            add('INV', 'ใบขาย', inv, inv.invoice_number, inv.invoice_date,
+                inv.vendor.name if inv.vendor else '', inv.grand_total, f'/invoices/edit/{inv.pk}/')
+    out.sort(key=lambda c: (abs(c['diff']), not c['own'], c['days']))
+    return out

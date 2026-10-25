@@ -228,3 +228,81 @@ class TestBrowse:
         sep = kb.files.get(original_name='sep.pdf')
         auth_client.post(f'/bank-statements/files/{sep.pk}/delete/')
         assert kb.transactions.count() == 4 and kb.files.count() == 1
+
+
+def _notes_xlsx(rows):
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(['Account_Source', 'Date', 'Time', 'Code', 'Channel', 'Amount', 'Balance', 'Description', 'Note'])
+    for r in rows:
+        ws.append(r)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return SimpleUploadedFile('notes.xlsx', buf.getvalue())
+
+
+class TestOldNotes:
+    ROWS = [
+        ['2241218336_KBANK_บจก.เอส16', '01-08-26', '', 'ยอดยกมา', '', '', '848,839.09', '', ''],
+        ['2241218336_KBANK_บจก.เอส16', '01-08-26', '12:30', 'ชำระเงิน', '', '3,350.00', '849,389.09', 'K BIZ', 'ADS=3,350'],
+        ['2241218336_KBANK_บจก.เอส16', '05-08-26', '16:00', 'โอนเงิน', '', '10,040.38', '839,348.71', 'K BIZ', 'KING/IV6908002'],
+        ['2241218336_KBANK_บจก.เอส16', '01-09-26', '12:40', 'ชำระเงิน', '', '16,020.00', '828,106.07', 'K BIZ', 'ADS กันยายน'],
+        ['1798512567_KBANK_บจก.เคไอที23', '01-09-26', '07:57', 'โอนเงิน', '', '41,645.98', '1,696,935.00', 'K BIZ', 'Rung – (Live Streaming Fee)'],
+    ]
+
+    def test_notes_applied_now_and_when_statement_arrives(self, auth_client, fake_pdf):
+        _upload(auth_client, 'aug.pdf')
+        kb = BankAccount.objects.get()
+        tx = kb.transactions.get(withdrawal=Decimal('3350.00'))
+        tx.note = 'ของเดิม'
+        tx.save()
+        resp = auth_client.post('/bank-statements/notes/import/', {'notes_file': _notes_xlsx(self.ROWS)}, follow=True)
+        body = resp.content.decode()
+        assert 'ใส่ให้แล้ว 1 รายการ' in body and 'คงหมายเหตุเดิมไว้ 1 รายการ' in body and 'รอ statement ที่ยังไม่ได้อัปโหลด 2 รายการ' in body
+        assert kb.transactions.get(withdrawal=Decimal('10040.38')).note == 'KING/IV6908002'
+        tx.refresh_from_db()
+        assert tx.note == 'ของเดิม'
+
+        _upload(auth_client, 'sep.pdf')  # the waiting September note goes on automatically
+        assert kb.transactions.get(withdrawal=Decimal('16020.00')).note == 'ADS กันยายน'
+        from api.models import BankPendingNote
+        assert list(BankPendingNote.objects.values_list('account_number', flat=True)) == ['1798512567']
+
+    def test_overwrite(self, auth_client, fake_pdf):
+        _upload(auth_client, 'aug.pdf')
+        tx = BankTransaction.objects.get(withdrawal=Decimal('3350.00'))
+        tx.note = 'ของเดิม'
+        tx.save()
+        auth_client.post('/bank-statements/notes/import/', {'notes_file': _notes_xlsx(self.ROWS), 'overwrite': 'on'})
+        tx.refresh_from_db()
+        assert tx.note == 'ADS=3,350'
+
+    def test_bad_file(self, auth_client):
+        resp = auth_client.post('/bank-statements/notes/import/', {'notes_file': SimpleUploadedFile('x.xlsx', b'nope')}, follow=True)
+        assert 'อ่านไฟล์ Excel ไม่ได้' in resp.content.decode()
+
+
+class TestDocumentCandidates:
+    def test_purchase_orders_and_expenses_near_the_amount(self, auth_client, fake_pdf, company):
+        from .factories import InvoiceFactory, PurchaseOrderFactory, TransactionFactory
+        _upload(auth_client, 'aug.pdf')
+        kb = BankAccount.objects.get()
+        kb.company = company
+        kb.save()
+        tx = kb.transactions.get(withdrawal=Decimal('10040.38'))  # 05/08/2026
+        exact = PurchaseOrderFactory(company=company, po_number='PO-KING-01', order_date=date(2026, 8, 3), total_amount=Decimal('10040.38'))
+        near = PurchaseOrderFactory(po_number='PO-NEAR', order_date=date(2026, 8, 20), total_amount=Decimal('10100.00'))
+        PurchaseOrderFactory(company=company, po_number='PO-FAR', order_date=date(2026, 8, 3), total_amount=Decimal('20000.00'))
+        PurchaseOrderFactory(company=company, po_number='PO-OLD', order_date=date(2025, 8, 3), total_amount=Decimal('10040.38'))
+        PurchaseOrderFactory(company=company, po_number='PO-CANCEL', status='CANCELLED', order_date=date(2026, 8, 3), total_amount=Decimal('10040.38'))
+        TransactionFactory(company=company, type='EXPENSE', transaction_number='EX-01', transaction_date=date(2026, 8, 5), amount=Decimal('10040.38'))
+
+        rows = auth_client.get(f'/bank-statements/{tx.pk}/candidates/').json()['rows']
+        # exact amounts first, then the closest date
+        assert [r['number'] for r in rows] == ['EX-01', 'PO-KING-01', 'PO-NEAR']
+        assert rows[1]['exact'] and rows[1]['url'] == f'/purchases/edit/{exact.pk}/' and rows[2]['diff'] == '+59.62'
+        assert [r['number'] for r in auth_client.get(f'/bank-statements/{tx.pk}/candidates/?tol=0').json()['rows']] == ['EX-01', 'PO-KING-01']
+
+        dep = kb.transactions.get(deposit=Decimal('3900.00'))
+        InvoiceFactory(company=company, invoice_number='IV-3900', invoice_date=date(2026, 8, 1), grand_total=Decimal('3900.00'))
+        assert [r['number'] for r in auth_client.get(f'/bank-statements/{dep.pk}/candidates/').json()['rows']] == ['IV-3900']

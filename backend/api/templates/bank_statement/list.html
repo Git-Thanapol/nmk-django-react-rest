@@ -10,6 +10,7 @@
     <div class="text-muted small">อัปโหลด PDF / ZIP ได้ทีละหลายไฟล์ ระบบแยกเงินเข้า-ออก และข้ามรายการที่เคยอัปแล้วให้อัตโนมัติ</div>
     <div class="d-flex gap-2">
       <a href="{% url 'bank_account_list' %}" class="btn btn-sm btn-outline-secondary"><i class="bi bi-bank me-1"></i>บัญชีธนาคาร</a>
+      <button class="btn btn-sm btn-outline-secondary" data-bs-toggle="collapse" data-bs-target="#notesBox"><i class="bi bi-chat-left-text me-1"></i>นำเข้าหมายเหตุจากระบบเดิม</button>
       <button class="btn btn-sm btn-primary" data-bs-toggle="collapse" data-bs-target="#uploadBox"><i class="bi bi-cloud-upload me-1"></i>อัปโหลด statement</button>
     </div>
   </div>
@@ -45,6 +46,23 @@
     </form>
   </div>
 
+  <div class="collapse" id="notesBox">
+    <form method="post" action="{% url 'bank_notes_import' %}" enctype="multipart/form-data" class="card shadow-sm mb-3">
+      {% csrf_token %}
+      <div class="card-body row g-2 align-items-end">
+        <div class="col-md-6">
+          <label class="form-label small mb-1">ไฟล์ Excel ของชีทรวม (Account_Source, Date, Time, Amount, Balance, Note)</label>
+          <input type="file" name="notes_file" accept=".xlsx" class="form-control form-control-sm" required>
+        </div>
+        <div class="col-md-3">
+          <div class="form-check"><input class="form-check-input" type="checkbox" name="overwrite" id="noteOverwrite"><label class="form-check-label small" for="noteOverwrite">ทับหมายเหตุที่มีอยู่แล้ว</label></div>
+        </div>
+        <div class="col-md-3 d-grid"><button class="btn btn-sm btn-secondary"><i class="bi bi-upload me-1"></i>นำเข้าหมายเหตุ</button></div>
+        <div class="col-12 small text-muted">หมายเหตุของรายการที่ยังไม่ได้อัปโหลด statement จะถูกเก็บไว้ และใส่ให้เองเมื่ออัปโหลดไฟล์นั้น</div>
+      </div>
+    </form>
+  </div>
+
   {% if results %}
   <div class="card shadow-sm mb-3 border-primary">
     <div class="card-header bg-primary bg-opacity-10 fw-semibold">ผลการอ่านไฟล์ล่าสุด</div>
@@ -63,7 +81,7 @@
             <td>
               {% if not r.ok %}<i class="bi bi-x-circle text-danger"></i> {{ r.error }}
               {% elif r.already %}<span class="text-muted">ไฟล์นี้เคยอัปโหลดแล้ว</span>
-              {% else %}{% for w in r.warnings %}<div><i class="bi bi-exclamation-triangle text-warning"></i> {{ w }}</div>{% empty %}<i class="bi bi-check-circle text-success"></i> ยอดตรง{% endfor %}{% endif %}
+              {% else %}{% for w in r.warnings %}<div><i class="bi bi-exclamation-triangle text-warning"></i> {{ w }}</div>{% empty %}<i class="bi bi-check-circle text-success"></i> ยอดตรง{% endfor %}{% if r.notes %}<div class="text-muted">ใส่หมายเหตุที่รอไว้ {{ r.notes }} รายการ</div>{% endif %}{% endif %}
             </td>
           </tr>
         {% endfor %}
@@ -157,7 +175,12 @@
             <td style="max-width: 320px">{{ t.description }}</td>
             <td class="text-muted text-nowrap">{{ t.channel }}</td>
             {% if not account %}<td class="text-muted"><a href="?{{ params }}&account={{ t.account_id }}" class="text-reset">{{ t.account.name }}</a></td>{% endif %}
-            <td><input type="text" class="form-control form-control-sm note-input" value="{{ t.note }}" data-url="{% url 'bank_statement_note' t.pk %}" placeholder="เพิ่มหมายเหตุ..." maxlength="500"></td>
+            <td>
+              <div class="input-group input-group-sm">
+                <input type="text" class="form-control note-input" value="{{ t.note }}" data-url="{% url 'bank_statement_note' t.pk %}" placeholder="เพิ่มหมายเหตุ..." maxlength="500">
+                <button type="button" class="btn btn-outline-secondary find-doc" data-url="{% url 'bank_statement_candidates' t.pk %}" data-title="{{ t.date|date:'d/m/Y' }} {% if t.withdrawal is not None %}เงินออก {{ t.withdrawal|floatformat:2|intcomma }}{% else %}เงินเข้า {{ t.deposit|floatformat:2|intcomma }}{% endif %}" title="หาเอกสารที่ยอดใกล้เคียง"><i class="bi bi-search"></i></button>
+              </div>
+            </td>
           </tr>
           {% empty %}
           <tr><td colspan="10" class="text-center text-muted py-4">ยังไม่มีรายการ — อัปโหลดไฟล์ statement ด้านบน</td></tr>
@@ -174,6 +197,30 @@
       </div>
     </div>
     {% endif %}
+  </div>
+</div>
+
+<div class="modal fade" id="docModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header py-2">
+        <h6 class="modal-title">หาเอกสารที่ยอดใกล้เคียง · <span id="docTitle"></span></h6>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="d-flex align-items-center gap-2 mb-2 small">
+          <span>ยอดต่างไม่เกิน</span>
+          <select id="docTol" class="form-select form-select-sm w-auto">
+            <option value="0">ตรงเป๊ะ</option><option value="1">±1%</option><option value="5" selected>±5%</option><option value="10">±10%</option>
+          </select>
+          <span class="text-muted">และวันที่ห่างไม่เกิน 60 วัน · เงินออกค้นจากใบสั่งซื้อและรายจ่าย เงินเข้าค้นจากใบขาย</span>
+        </div>
+        <table class="table table-sm table-hover small mb-0">
+          <thead class="table-light"><tr><th>ประเภท</th><th>เลขที่เอกสาร</th><th>วันที่</th><th>คู่ค้า</th><th>บริษัท</th><th class="text-end">ยอดเอกสาร</th><th class="text-end">ต่าง</th><th></th></tr></thead>
+          <tbody id="docRows"></tbody>
+        </table>
+      </div>
+    </div>
   </div>
 </div>
 {% endblock %}
@@ -197,8 +244,7 @@
   });
 
   const csrf = document.querySelector('[name=csrfmiddlewaretoken]').value;
-  document.querySelectorAll('.note-input').forEach(el => {
-    el.addEventListener('change', () => {
+  const saveNote = (el) => {
       el.classList.remove('is-valid', 'is-invalid');
       const body = new FormData();
       body.append('note', el.value);
@@ -206,8 +252,44 @@
         .then(r => r.ok ? r.json() : Promise.reject())
         .then(d => { el.value = d.note; el.classList.add('is-valid'); setTimeout(() => el.classList.remove('is-valid'), 1500); })
         .catch(() => el.classList.add('is-invalid'));
-    });
+  };
+  document.querySelectorAll('.note-input').forEach(el => {
+    el.addEventListener('change', () => saveNote(el));
     el.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); el.blur(); } });
+  });
+
+  // Find documents whose total is close to the row amount; picking one puts its number in the note
+  const docModal = new bootstrap.Modal(document.getElementById('docModal'));
+  const docRows = document.getElementById('docRows');
+  const docTol = document.getElementById('docTol');
+  let currentBtn = null;
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]));
+  const loadDocs = () => {
+    docRows.innerHTML = '<tr><td colspan="8" class="text-center text-muted py-3"><span class="spinner-border spinner-border-sm me-1"></span>กำลังค้นหา...</td></tr>';
+    fetch(currentBtn.dataset.url + '?tol=' + docTol.value).then(r => r.json()).then(d => {
+      if (!d.rows.length) { docRows.innerHTML = '<tr><td colspan="8" class="text-center text-muted py-3">ไม่พบเอกสารที่ยอดใกล้เคียง ' + esc(d.amount) + '</td></tr>'; return; }
+      docRows.innerHTML = d.rows.map(c => `<tr class="${c.exact ? 'table-success' : ''}">
+        <td>${esc(c.label)}</td><td><a href="${esc(c.url)}" target="_blank">${esc(c.number)}</a></td><td>${esc(c.date)}</td>
+        <td>${esc(c.party)}</td><td class="text-muted">${esc(c.company)}</td><td class="text-end">${esc(c.total)}</td>
+        <td class="text-end ${c.exact ? 'text-success fw-semibold' : 'text-muted'}">${c.exact ? 'ตรง' : esc(c.diff)}</td>
+        <td class="text-end"><button type="button" class="btn btn-sm btn-primary pick-doc" data-number="${esc(c.number)}">ใส่ในหมายเหตุ</button></td></tr>`).join('');
+    }).catch(() => { docRows.innerHTML = '<tr><td colspan="8" class="text-danger text-center py-3">ค้นหาไม่สำเร็จ</td></tr>'; });
+  };
+  document.querySelectorAll('.find-doc').forEach(btn => btn.addEventListener('click', () => {
+    currentBtn = btn;
+    document.getElementById('docTitle').textContent = btn.dataset.title;
+    docModal.show();
+    loadDocs();
+  }));
+  docTol.addEventListener('change', loadDocs);
+  docRows.addEventListener('click', ev => {
+    const b = ev.target.closest('.pick-doc');
+    if (!b) return;
+    const input = currentBtn.closest('.input-group').querySelector('.note-input');
+    const cur = input.value.trim();
+    if (!cur.includes(b.dataset.number)) input.value = cur ? cur + ' / ' + b.dataset.number : b.dataset.number;
+    saveNote(input);
+    docModal.hide();
   });
 })();
 </script>
