@@ -145,11 +145,11 @@
     <div class="col-6 col-md-3"><div class="card shadow-sm"><div class="card-body py-2"><div class="small text-muted">เงินเข้ารวม</div><div class="fs-5 fw-semibold text-success">{{ totals.dep|default:0|floatformat:2|intcomma }}</div></div></div></div>
     <div class="col-6 col-md-3"><div class="card shadow-sm"><div class="card-body py-2"><div class="small text-muted">เงินออกรวม</div><div class="fs-5 fw-semibold text-danger">{{ totals.wd|default:0|floatformat:2|intcomma }}</div></div></div></div>
     <div class="col-6 col-md-3"><div class="card shadow-sm"><div class="card-body py-2 d-flex gap-2 align-items-center h-100">
-      <a href="?{{ params }}{% if params %}&{% endif %}export=pdf" class="btn btn-sm btn-outline-danger flex-fill {% if not account %}disabled{% endif %}" title="{% if not account %}เลือกบัญชีก่อน{% endif %}"><i class="bi bi-file-earmark-pdf me-1"></i>PDF</a>
+      <button type="button" class="btn btn-sm btn-outline-danger flex-fill" data-bs-toggle="modal" data-bs-target="#pdfModal"><i class="bi bi-file-earmark-pdf me-1"></i>PDF</button>
       <a href="?{{ params }}{% if params %}&{% endif %}export=xlsx" class="btn btn-sm btn-outline-success flex-fill"><i class="bi bi-file-earmark-excel me-1"></i>Excel</a>
     </div></div></div>
   </div>
-  {% if not account %}<div class="small text-muted mb-2"><i class="bi bi-info-circle me-1"></i>เลือกบัญชีเพื่อดูยอดยกมา และดาวน์โหลด PDF สรุปรายงาน (เลือกวันที่ 1 ถึงสิ้นเดือน จะได้หัวรายงาน "ประจำเดือน")</div>{% endif %}
+  {% if not account %}<div class="small text-muted mb-2"><i class="bi bi-info-circle me-1"></i>เลือกบัญชีในตัวกรองเพื่อดูยอดยกมา · ปุ่ม PDF จะให้เลือกบัญชีและเดือนก่อนดาวน์โหลด</div>{% endif %}
 
   <div class="card shadow-sm">
     <div class="table-responsive" style="max-height: 75vh">
@@ -197,6 +197,46 @@
       </div>
     </div>
     {% endif %}
+  </div>
+</div>
+
+<div class="modal fade" id="pdfModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog">
+    <form method="get" class="modal-content" id="pdfForm">
+      <input type="hidden" name="export" value="pdf">
+      <input type="hidden" name="date_from" id="pdfFrom"><input type="hidden" name="date_to" id="pdfTo">
+      {% if f.type %}<input type="hidden" name="type" value="{{ f.type }}">{% endif %}
+      {% if f.q %}<input type="hidden" name="q" value="{{ f.q }}">{% endif %}
+      {% if f.noted %}<input type="hidden" name="noted" value="{{ f.noted }}">{% endif %}
+      <div class="modal-header py-2"><h6 class="modal-title">ดาวน์โหลดสรุปรายงาน PDF</h6><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+      <div class="modal-body row g-2">
+        <div class="col-12">
+          <label class="form-label small mb-1">บัญชี</label>
+          <select name="account" class="form-select form-select-sm" required>
+            <option value="">- เลือกบัญชี -</option>
+            {% for a in accounts %}<option value="{{ a.pk }}" {% if f.account == a.pk|stringformat:"s" %}selected{% endif %}>{{ a.name }} · {{ a.number_display }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="col-7">
+          <label class="form-label small mb-1">เดือน</label>
+          <select id="pdfMonth" class="form-select form-select-sm">
+            <option value="1">มกราคม</option><option value="2">กุมภาพันธ์</option><option value="3">มีนาคม</option><option value="4">เมษายน</option>
+            <option value="5">พฤษภาคม</option><option value="6">มิถุนายน</option><option value="7">กรกฎาคม</option><option value="8">สิงหาคม</option>
+            <option value="9">กันยายน</option><option value="10">ตุลาคม</option><option value="11">พฤศจิกายน</option><option value="12">ธันวาคม</option>
+          </select>
+        </div>
+        <div class="col-5">
+          <label class="form-label small mb-1">ปี (พ.ศ.)</label>
+          <input type="number" id="pdfYear" class="form-control form-control-sm" min="2500" max="2700">
+        </div>
+        <div class="col-12 form-text">รายงานจะเป็น "ประจำเดือน" ของเดือนที่เลือก{% if f.date_from or f.date_to %} · ขณะนี้ตัวกรองวันที่เป็น {{ f.date_from }} – {{ f.date_to }} กด "ใช้ช่วงวันที่ตามตัวกรอง" เพื่อใช้ช่วงนั้นแทน{% endif %}</div>
+      </div>
+      <div class="modal-footer py-2">
+        {% if f.date_from or f.date_to %}<button type="submit" class="btn btn-sm btn-outline-secondary me-auto" id="pdfUseFilter">ใช้ช่วงวันที่ตามตัวกรอง</button>{% endif %}
+        <button type="button" class="btn btn-sm btn-light" data-bs-dismiss="modal">ยกเลิก</button>
+        <button type="submit" class="btn btn-sm btn-danger"><i class="bi bi-file-earmark-pdf me-1"></i>โหลดรายงาน</button>
+      </div>
+    </form>
   </div>
 </div>
 
@@ -256,6 +296,30 @@
   document.querySelectorAll('.note-input').forEach(el => {
     el.addEventListener('change', () => saveNote(el));
     el.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); el.blur(); } });
+  });
+
+  // PDF: pick an account and a month; the month becomes the date range
+  const pdfForm = document.getElementById('pdfForm');
+  const pdfMonth = document.getElementById('pdfMonth'), pdfYear = document.getElementById('pdfYear');
+  const filterFrom = '{{ f.date_from }}';
+  const base = filterFrom ? new Date(filterFrom) : new Date();
+  pdfMonth.value = base.getMonth() + 1;
+  pdfYear.value = base.getFullYear() + 543;
+  let useFilter = false;
+  const useFilterBtn = document.getElementById('pdfUseFilter');
+  if (useFilterBtn) useFilterBtn.addEventListener('click', () => { useFilter = true; });
+  pdfForm.addEventListener('submit', () => {
+    if (useFilter) {
+      document.getElementById('pdfFrom').value = '{{ f.date_from }}';
+      document.getElementById('pdfTo').value = '{{ f.date_to }}';
+      useFilter = false;
+      return;
+    }
+    const y = parseInt(pdfYear.value, 10) - 543, m = parseInt(pdfMonth.value, 10);
+    const last = new Date(y, m, 0).getDate();
+    const mm = String(m).padStart(2, '0');
+    document.getElementById('pdfFrom').value = `${y}-${mm}-01`;
+    document.getElementById('pdfTo').value = `${y}-${mm}-${String(last).padStart(2, '0')}`;
   });
 
   // Find documents whose total is close to the row amount; picking one puts its number in the note

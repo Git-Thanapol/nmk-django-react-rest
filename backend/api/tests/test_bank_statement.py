@@ -306,3 +306,9 @@ class TestDocumentCandidates:
         dep = kb.transactions.get(deposit=Decimal('3900.00'))
         InvoiceFactory(company=company, invoice_number='IV-3900', invoice_date=date(2026, 8, 1), grand_total=Decimal('3900.00'))
         assert [r['number'] for r in auth_client.get(f'/bank-statements/{dep.pk}/candidates/').json()['rows']] == ['IV-3900']
+
+
+def test_pdf_button_always_clickable(auth_client, fake_pdf):
+    _upload(auth_client, 'aug.pdf')
+    body = auth_client.get('/bank-statements/').content.decode()
+    assert 'data-bs-target="#pdfModal"' in body and 'export=pdf" class="btn btn-sm btn-outline-danger flex-fill disabled' not in body
