@@ -91,6 +91,7 @@ from .utils_reports import (
     generate_sales_tax_pdf,
     generate_sales_tax_report,
     generate_combined_tax_report,
+    generate_combined_tax_pdf,
 )
 from .utils_stock_report import generate_stock_report, generate_stock_report_pdf
 from .utils_tax_request import is_admin_staff
@@ -1794,7 +1795,14 @@ def report_dashboard_view(request):
 
             cn_qs = _credit_notes_for_report(company_filter, start_date, end_date, report_basis)
             scn_qs = _sales_credit_notes_for_report(company_filter, start_date, end_date, report_basis)
-            return generate_combined_tax_report(po_qs, inv_qs, company_name_for_report, start_date, end_date, report_basis,
+            po_qs = po_qs.select_related('vendor')
+            inv_qs = inv_qs.select_related('vendor')
+            report_company = target_company or company_name_for_report
+            if request.POST.get('format') == 'pdf':
+                return generate_combined_tax_pdf(po_qs, inv_qs, report_company, start_date, end_date, report_basis,
+                                                 credit_notes=cn_qs, sales_credit_notes=scn_qs,
+                                                 base_url=request.build_absolute_uri('/'))
+            return generate_combined_tax_report(po_qs, inv_qs, report_company, start_date, end_date, report_basis,
                                                 credit_notes=cn_qs, sales_credit_notes=scn_qs)
 
     context = {

@@ -191,7 +191,7 @@
             
             modalTitle.textContent = reportName;
             typeInput.value = reportType;
-            document.getElementById('pdfButton').style.display = ['purchase_tax', 'sales_tax', 'stock_report'].includes(reportType) ? '' : 'none';
+            document.getElementById('pdfButton').style.display = ['purchase_tax', 'sales_tax', 'combined_tax', 'stock_report'].includes(reportType) ? '' : 'none';
 
             // Logic: Hide "Report Basis" selector if it's a Stock Report
             var isStock = reportType === 'stock_report';

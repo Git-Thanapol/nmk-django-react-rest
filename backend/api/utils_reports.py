@@ -338,8 +338,53 @@ def generate_sales_tax_pdf(queryset, company, start_date, end_date, report_basis
     response['Content-Disposition'] = f'attachment; filename="Sales_Tax_{report_basis}_{start_date}.pdf"'
     return response
 
-def generate_combined_tax_report(po_qs, inv_qs, company_name, start_date, end_date, report_basis='create_date', credit_notes=None,
+COMBINED_TAX_PDF_ROWS = 28  # same page size as the purchase and sales tax PDFs
+
+
+def _combined_tax_rows(po_qs, inv_qs, credit_notes, sales_credit_notes, report_basis):
+    """Purchase and sales tax rows in one date-ordered list, built from the same rows as the two tax reports."""
+    rows = []
+    for r in _purchase_tax_rows(po_qs, credit_notes, report_basis):
+        vendor = r['vendor']
+        rows.append({
+            'sort': r['sort'], 'date': r['date'], 'side': 0, 'doc_no': r['doc_no'],
+            'type': 'ลดหนี้ซื้อ' if r['value'] < 0 else 'ซื้อ',
+            'name': vendor.name if vendor else 'Unknown', 'tax_id': (getattr(vendor, 'tax_id', '') or ''),
+            'branch': (getattr(vendor, 'branch_number', '') or ''),
+            'buy_value': r['value'], 'buy_vat': r['vat'], 'sell_value': None, 'sell_vat': None,
+        })
+    for r in _sales_tax_rows(inv_qs, sales_credit_notes, report_basis):
+        inv, vendor = r['invoice'], r['invoice'].vendor
+        rows.append({
+            'sort': r['sort'], 'date': r['date'], 'side': 1,
+            'doc_no': r['credit_number'] if r['is_credit'] else r['doc_no'],
+            'type': 'ลดหนี้ขาย' if r['is_credit'] else 'ขาย',
+            'name': inv.recipient_name or (vendor.name if vendor else 'เงินสด/ไม่ระบุ'),
+            'tax_id': (vendor.tax_id if vendor else '') or '',
+            'branch': (getattr(vendor, 'branch_number', '') if vendor else '') or '',
+            'buy_value': None, 'buy_vat': None, 'sell_value': r['value'], 'sell_vat': r['vat'],
+        })
+    rows.sort(key=lambda r: (r['sort'] or date.min, r['side'], str(r['doc_no'])))
+    for i, r in enumerate(rows, 1):
+        r['seq'] = i
+        r['thai_date'] = f"{r['date'].day:02d}/{r['date'].month:02d}/{r['date'].year + 543}"
+    return rows
+
+
+def _combined_totals(rows):
+    total = lambda key: sum((r[key] for r in rows if r[key] is not None), Decimal('0'))
+    t = {k: total(k) for k in ('buy_value', 'buy_vat', 'sell_value', 'sell_vat')}
+    t['net_vat'] = t['sell_vat'] - t['buy_vat']
+    return t
+
+
+def _basis_text(report_basis):
+    return "(ยื่นตามวันที่เอกสาร)" if report_basis == 'create_date' else "(ยื่นตามวันที่จ่ายภาษี)"
+
+
+def generate_combined_tax_report(po_qs, inv_qs, company, start_date, end_date, report_basis='create_date', credit_notes=None,
                                  sales_credit_notes=None):
+    """One date-ordered table of purchase and sales tax, laid out like the purchase/sales tax reports (ticket #22)."""
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Combined VAT Report"
@@ -347,61 +392,115 @@ def generate_combined_tax_report(po_qs, inv_qs, company_name, start_date, end_da
     font_sub = Font(name='Sarabun', size=11)
     font_bold = Font(name='Sarabun', size=11, bold=True)
     border_thin = Border(left=Side(style='thin'), right=Side(style='thin'), top=Side(style='thin'), bottom=Side(style='thin'))
-    align_center = Alignment(horizontal='center', vertical='center')
+    align_center = Alignment(horizontal='center', vertical='center', wrap_text=True)
     align_right = Alignment(horizontal='right', vertical='center')
+    align_left = Alignment(horizontal='left', vertical='center')
 
-    ws.merge_cells('A1:B1'); ws['A1'] = get_thai_datetime()
-    ws.merge_cells('E1:G1'); ws['E1'] = str(company_name); ws['E1'].font = font_header; ws['E1'].alignment = align_center
-    ws.merge_cells('E2:G2')
-    basis_text = "(ยื่นตามวันที่เอกสาร)" if report_basis == 'create_date' else "(ยื่นตามวันที่จ่ายภาษี)"
-    ws['E2'] = f"รายงานสรุปภาษีซื้อ - ขาย {basis_text}"; ws['E2'].font = font_bold; ws['E2'].alignment = align_center
-    ws.merge_cells('E3:G3'); ws['E3'] = f"เดือนภาษี {get_thai_month_year(start_date)}"; ws['E3'].alignment = align_center
+    ws.merge_cells('A1:C1'); ws['A1'] = get_thai_datetime()
+    ws.merge_cells('D1:I1'); ws['D1'] = str(company); ws['D1'].font = font_header; ws['D1'].alignment = align_center
+    ws.merge_cells('D2:I2'); ws['D2'] = f"รายงานสรุปภาษีซื้อ - ขาย {_basis_text(report_basis)}"
+    ws['D2'].font = font_bold; ws['D2'].alignment = align_center
+    ws.merge_cells('D3:I3'); ws['D3'] = f"เดือนภาษี {get_thai_month_year(start_date)}"; ws['D3'].alignment = align_center
+    ws.merge_cells('J3:L3'); ws['J3'] = f"เลขประจำตัวผู้เสียภาษี {getattr(company, 'tax_id', None) or '-'}"
+    ws['J3'].alignment = align_right
 
-    headers = [('A5:A6', 'ลำดับ', 5), ('B5:B6', 'วัน/เดือน/ปี', 12), ('C5:C6', 'เลขที่เอกสาร', 15), ('D5:D6', 'ประเภท', 10), ('E5:E6', 'ชื่อผู้ซื้อ / ผู้ขาย', 30), ('F5:F6', 'เลขผู้เสียภาษี', 18), ('G5:H5', 'ภาษีซื้อ (Purchase Tax)', 0), ('G6:G6', 'มูลค่า', 15), ('H6:H6', 'ภาษี', 12), ('I5:J5', 'ภาษีขาย (Sales Tax)', 0), ('I6:I6', 'มูลค่า', 15), ('J6:J6', 'ภาษี', 12)]
+    headers = [
+        ('A5:A6', 'ลำดับ', 6), ('B5:C5', 'ใบกำกับภาษี', 0), ('B6:B6', 'วัน/เดือน/ปี', 12), ('C6:C6', 'เลขที่', 18),
+        ('D5:D6', 'ประเภท', 10), ('E5:E6', 'ชื่อผู้ขาย / ผู้ซื้อสินค้าหรือผู้รับบริการ', 34),
+        ('F5:F6', 'เลขประจำตัวผู้เสียภาษีอากร', 18),
+        ('G5:H5', 'สถานประกอบการ', 0), ('G6:G6', 'สนญ.', 7), ('H6:H6', 'สาขาที่', 8),
+        ('I5:J5', 'ภาษีซื้อ', 0), ('I6:I6', 'มูลค่าสินค้าหรือบริการ', 16), ('J6:J6', 'จำนวนเงินภาษี', 14),
+        ('K5:L5', 'ภาษีขาย', 0), ('K6:K6', 'มูลค่าสินค้าหรือบริการ', 16), ('L6:L6', 'จำนวนเงินภาษี', 14),
+    ]
     for cell_range, text, width in headers:
-        if ':' in cell_range and cell_range.split(':')[0] != cell_range.split(':')[1]: ws.merge_cells(cell_range)
-        cell = ws[cell_range.split(':')[0]]; cell.value = text; cell.font = font_bold; cell.alignment = align_center; cell.border = border_thin
+        first, last = cell_range.split(':')
+        if first != last:
+            ws.merge_cells(cell_range)
+        cell = ws[first]
+        cell.value, cell.font, cell.alignment = text, font_bold, align_center
         for row in ws[cell_range]:
             for c in row: c.border = border_thin
-        if width > 0: ws.column_dimensions[cell_range[0]].width = width
+        if width > 0: ws.column_dimensions[first[0]].width = width
+    ws.row_dimensions[6].height = 30
+    ws.print_title_rows = '1:6'
+    ws.freeze_panes = 'A7'
 
-    combined_data = []
-    for po in po_qs:
-        combined_data.append({'sort_date': po.order_date if report_basis == 'create_date' else po.tax_sender_date, 'priority': 1, 'doc_no': po.vendor_invoice_number or po.po_number, 'type': 'ซื้อ (Buy)', 'name': po.vendor.name if po.vendor else '-', 'tax_id': getattr(po.vendor, 'tax_id', '-'), 'buy_base': po.pre_vat_amount, 'buy_vat': po.tax_amount, 'sell_base': 0, 'sell_vat': 0})
-    for cn in credit_notes or []:
-        combined_data.append({'sort_date': cn.issue_date if report_basis == 'create_date' else cn.tax_sender_date, 'priority': 1, 'doc_no': cn.credit_note_number, 'type': 'ลดหนี้ซื้อ', 'name': cn.purchase_order.vendor.name, 'tax_id': cn.purchase_order.vendor.tax_id or '-', 'buy_base': -cn.pre_vat_amount, 'buy_vat': -cn.tax_amount, 'sell_base': 0, 'sell_vat': 0})
-    for row in _sales_tax_rows(inv_qs, sales_credit_notes, report_basis):
-        inv = row['invoice']
-        combined_data.append({'sort_date': row['sort'], 'priority': 2, 'doc_no': row['doc_no'], 'type': 'ลดหนี้ขาย' if row['is_credit'] else 'ขาย (Sell)', 'name': inv.recipient_name if inv.recipient_name else (inv.vendor.name if inv.vendor else "เงินสด"), 'tax_id': inv.vendor.tax_id if (inv.vendor and hasattr(inv.vendor, 'tax_id')) else "", 'buy_base': 0, 'buy_vat': 0, 'sell_base': row['value'], 'sell_vat': row['vat']})
-    combined_data.sort(key=lambda x: (x['sort_date'], x['priority'], x['doc_no']))
-
-    current_row, seq, tbb, tbv, tsb, tsv = 7, 1, 0, 0, 0, 0
-    for item in combined_data:
-        d = item['sort_date']; thai_date = f"{d.day:02d}/{d.month:02d}/{d.year+543}" if d else "-"
-        tbb += item['buy_base']; tbv += item['buy_vat']; tsb += item['sell_base']; tsv += item['sell_vat']
-        row_cells = [(seq, 'center'), (thai_date, 'center'), (item['doc_no'], 'left'), (item['type'], 'center'), (item['name'], 'left'), (item['tax_id'], 'center'), (item['buy_base'], 'number'), (item['buy_vat'], 'number'), (item['sell_base'], 'number'), (item['sell_vat'], 'number')]
-        col_indices = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J']
-        for i, (val, style) in enumerate(row_cells):
-            cell = ws[f"{col_indices[i]}{current_row}"]; cell.value = val; cell.border = border_thin; cell.font = font_sub
+    rows = _combined_tax_rows(po_qs, inv_qs, credit_notes, sales_credit_notes, report_basis)
+    current_row = 7
+    for r in rows:
+        data = [
+            (r['seq'], 'center'), (r['thai_date'], 'center'), (r['doc_no'], 'left'), (r['type'], 'center'),
+            (r['name'], 'left'), (r['tax_id'], 'center'), ('' if r['branch'] else 'X', 'center'), (r['branch'], 'center'),
+            (r['buy_value'], 'number'), (r['buy_vat'], 'number'), (r['sell_value'], 'number'), (r['sell_vat'], 'number'),
+        ]
+        for col, (value, style) in enumerate(data, start=1):
+            cell = ws.cell(row=current_row, column=col, value=value)
+            cell.font, cell.border = font_sub, border_thin
             if style == 'number':
-                cell.number_format = '#,##0.00'; cell.alignment = align_right
-                if val == 0: cell.font = Font(color="D3D3D3")
-            elif style == 'center': cell.alignment = align_center
-            else: cell.alignment = Alignment(horizontal='left', vertical='center')
-        current_row += 1; seq += 1
+                cell.number_format, cell.alignment = '#,##0.00', align_right
+            else:
+                cell.alignment = Alignment(horizontal=style, vertical='center')
+        current_row += 1
 
-    ws.merge_cells(f'A{current_row}:F{current_row}'); ws[f'A{current_row}'] = "รวมทั้งสิ้น"; ws[f'A{current_row}'].alignment = align_right; ws[f'A{current_row}'].font = font_bold
-    for c in ['A','B','C','D','E','F']: ws[f'{c}{current_row}'].border = border_thin
-    for i, val in enumerate([tbb, tbv, tsb, tsv]):
-        cell = ws[f"{['G','H','I','J'][i]}{current_row}"]; cell.value = val; cell.number_format = '#,##0.00'; cell.font = font_bold; cell.alignment = align_right; cell.border = border_thin
-    
-    current_row += 2; ws[f'H{current_row}'] = "ภาษีขายสุทธิ:"; ws[f'I{current_row}'] = tsv
-    ws[f'H{current_row+1}'] = "หัก ภาษีซื้อ:"; ws[f'I{current_row+1}'] = tbv
-    ws[f'H{current_row+2}'] = "ภาษีที่ต้องชำระ:"; net_vat = tsv - tbv
-    cell = ws[f'I{current_row+2}']; cell.value = net_vat; cell.number_format = '#,##0.00'; cell.font = font_bold
-    if net_vat < 0: cell.font = Font(bold=True, color="FF0000")
+    t = _combined_totals(rows)
+    ws.merge_cells(f'A{current_row}:H{current_row}')
+    ws[f'A{current_row}'] = f"รวมทั้งสิ้น {len(rows):,} รายการ"
+    ws[f'A{current_row}'].alignment, ws[f'A{current_row}'].font = align_right, font_bold
+    for col in range(1, 9): ws.cell(row=current_row, column=col).border = border_thin
+    for col, key in ((9, 'buy_value'), (10, 'buy_vat'), (11, 'sell_value'), (12, 'sell_vat')):
+        c = ws.cell(row=current_row, column=col, value=t[key])
+        c.font, c.number_format, c.alignment, c.border = font_bold, '#,##0.00', align_right, border_thin
+
+    current_row += 2
+    summary = [("ภาษีขาย", t['sell_vat']), ("หัก ภาษีซื้อ", t['buy_vat']),
+               ("ภาษีที่ต้องชำระ" if t['net_vat'] >= 0 else "ภาษีที่ชำระเกิน", abs(t['net_vat']))]
+    for i, (label, value) in enumerate(summary):
+        ws.merge_cells(f'I{current_row + i}:K{current_row + i}')
+        lc = ws[f'I{current_row + i}']; lc.value, lc.alignment = label, align_right
+        vc = ws[f'L{current_row + i}']; vc.value, vc.number_format, vc.alignment = value, '#,##0.00', align_right
+        lc.font = vc.font = font_bold if i == 2 else font_sub
+        for col in range(9, 13): ws.cell(row=current_row + i, column=col).border = border_thin
+
+    ws.page_setup.orientation = 'landscape'
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
 
     response = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
     response['Content-Disposition'] = f'attachment; filename="Combined_VAT_{report_basis}_{start_date}.xlsx"'
     wb.save(response)
+    return response
+
+
+def generate_combined_tax_pdf(po_qs, inv_qs, company, start_date, end_date, report_basis='create_date', credit_notes=None,
+                              sales_credit_notes=None, base_url=None):
+    """Same rows as the combined Excel, laid out like the purchase/sales tax PDFs."""
+    import weasyprint
+    from django.template.loader import render_to_string
+
+    money = lambda v: '' if v is None else f"{v:,.2f}"
+    rows = _combined_tax_rows(po_qs, inv_qs, credit_notes, sales_credit_notes, report_basis)
+    for r in rows:
+        r['fmt'] = {k: money(r[k]) for k in ('buy_value', 'buy_vat', 'sell_value', 'sell_vat')}
+    t = _combined_totals(rows)
+    t_fmt = {k: money(v) for k, v in t.items()}
+    t_fmt['net_abs'] = money(abs(t['net_vat']))
+    pages = [rows[i:i + COMBINED_TAX_PDF_ROWS] for i in range(0, len(rows), COMBINED_TAX_PDF_ROWS)] or [[]]
+    if len(pages[-1]) > COMBINED_TAX_PDF_ROWS - 6:
+        pages.append([])  # totals and the VAT summary need room of their own
+    now = datetime.now()
+    html = render_to_string('pdf/combined_tax_report.html', {
+        'company_name': str(company),
+        'company_tax_id': getattr(company, 'tax_id', None) or '-',
+        'basis_text': _basis_text(report_basis),
+        'tax_month': get_thai_month_year(start_date),
+        'printed_date': now.strftime('%d/%m/%Y'),
+        'printed_time': now.strftime('%H:%M:%S'),
+        'pages': pages,
+        'row_count': len(rows),
+        't': t, 't_fmt': t_fmt,
+    })
+    pdf = weasyprint.HTML(string=html, base_url=base_url).write_pdf()
+    response = HttpResponse(pdf, content_type='application/pdf')
+    response['Content-Disposition'] = f'attachment; filename="Combined_VAT_{report_basis}_{start_date}.pdf"'
     return response
