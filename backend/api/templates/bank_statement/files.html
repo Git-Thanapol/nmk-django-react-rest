@@ -1,0 +1,62 @@
+{% extends 'base.html' %}
+{% load humanize %}
+{% block title %}ไฟล์ statement {{ a.name }}{% endblock %}
+{% block page_title %}ไฟล์ statement · {{ a.name }}{% endblock %}
+
+{% block content %}
+<div class="container-fluid px-4 py-3">
+  <div class="d-flex gap-2 mb-3">
+    <a href="{% url 'bank_account_list' %}" class="btn btn-sm btn-outline-secondary"><i class="bi bi-arrow-left me-1"></i>บัญชีธนาคาร</a>
+    <a href="{% url 'bank_statement_list' %}?account={{ a.pk }}" class="btn btn-sm btn-outline-primary"><i class="bi bi-list-ul me-1"></i>ดูรายการบัญชีนี้</a>
+  </div>
+
+  {% if gaps %}
+  <div class="card shadow-sm border-danger mb-3">
+    <div class="card-header bg-danger bg-opacity-10 fw-semibold text-danger"><i class="bi bi-exclamation-triangle me-1"></i>ยอดคงเหลือไม่ต่อเนื่อง {{ gaps|length }} จุด — น่าจะขาดไฟล์ statement ช่วงนี้</div>
+    <div class="table-responsive">
+      <table class="table table-sm mb-0 small">
+        <thead><tr><th>รายการก่อนหน้า</th><th class="text-end">คงเหลือ</th><th>รายการถัดไป</th><th class="text-end">คงเหลือ</th><th class="text-end">ส่วนต่างที่หายไป</th></tr></thead>
+        <tbody>
+        {% for g in gaps %}
+          <tr>
+            <td>{{ g.after.date|date:"d/m/Y" }} {{ g.after.time|time:"H:i" }}</td><td class="text-end">{{ g.after.balance|floatformat:2|intcomma }}</td>
+            <td>{{ g.before.date|date:"d/m/Y" }} {{ g.before.time|time:"H:i" }}</td><td class="text-end">{{ g.before.balance|floatformat:2|intcomma }}</td>
+            <td class="text-end fw-semibold">{{ g.diff|floatformat:2|intcomma }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+
+  <div class="card shadow-sm">
+    <div class="table-responsive">
+      <table class="table table-sm table-hover mb-0 align-middle small">
+        <thead class="table-light"><tr><th>ไฟล์</th><th>ช่วงวันที่</th><th class="text-end">ยอดยกมา</th><th class="text-end">รายการในไฟล์</th><th class="text-end">เพิ่มใหม่</th><th>ตรวจยอด</th><th>อัปโหลดโดย</th><th></th></tr></thead>
+        <tbody>
+        {% for sf in files %}
+          <tr>
+            <td>{{ sf.original_name }}</td>
+            <td class="text-nowrap">{{ sf.period_start|date:"d/m/Y" }} – {{ sf.period_end|date:"d/m/Y" }}</td>
+            <td class="text-end">{{ sf.opening_balance|floatformat:2|intcomma }}</td>
+            <td class="text-end">{{ sf.row_count|intcomma }}</td>
+            <td class="text-end">{{ sf.new_rows|intcomma }}</td>
+            <td>{% if sf.warnings %}<span class="text-warning"><i class="bi bi-exclamation-triangle"></i> {{ sf.warnings|linebreaksbr }}</span>{% else %}<span class="text-success"><i class="bi bi-check-circle"></i></span>{% endif %}</td>
+            <td class="text-nowrap">{{ sf.uploaded_by|default:"-" }}<div class="text-muted">{{ sf.uploaded_at|date:"d/m/Y H:i" }}</div></td>
+            <td class="text-nowrap text-end">
+              {% if sf.file %}<a href="{% url 'bank_file_download' sf.pk %}" class="btn btn-sm btn-outline-secondary" title="ดาวน์โหลดไฟล์ต้นฉบับ"><i class="bi bi-download"></i></a>{% endif %}
+              <form method="post" action="{% url 'bank_file_delete' sf.pk %}" class="d-inline" onsubmit="return confirm('ลบไฟล์นี้และรายการที่มาจากไฟล์นี้ (รวมหมายเหตุ)?')">
+                {% csrf_token %}<button class="btn btn-sm btn-outline-danger" title="ลบไฟล์และรายการ"><i class="bi bi-trash"></i></button>
+              </form>
+            </td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="8" class="text-center text-muted py-4">ยังไม่มีไฟล์</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

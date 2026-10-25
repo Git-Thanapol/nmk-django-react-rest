@@ -1,0 +1,214 @@
+{% extends 'base.html' %}
+{% load humanize %}
+{% block title %}เดินสเตทเม้นธนาคาร{% endblock %}
+{% block page_title %}เดินสเตทเม้นธนาคาร (Statement){% endblock %}
+
+{% block content %}
+<div class="container-fluid px-4 py-3">
+
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div class="text-muted small">อัปโหลด PDF / ZIP ได้ทีละหลายไฟล์ ระบบแยกเงินเข้า-ออก และข้ามรายการที่เคยอัปแล้วให้อัตโนมัติ</div>
+    <div class="d-flex gap-2">
+      <a href="{% url 'bank_account_list' %}" class="btn btn-sm btn-outline-secondary"><i class="bi bi-bank me-1"></i>บัญชีธนาคาร</a>
+      <button class="btn btn-sm btn-primary" data-bs-toggle="collapse" data-bs-target="#uploadBox"><i class="bi bi-cloud-upload me-1"></i>อัปโหลด statement</button>
+    </div>
+  </div>
+
+  <div class="collapse {% if not page.paginator.count and not f.q %}show{% endif %}" id="uploadBox">
+    <form method="post" action="{% url 'bank_statement_upload' %}" enctype="multipart/form-data" class="card shadow-sm mb-3" id="uploadForm">
+      {% csrf_token %}
+      <div class="card-body">
+        <label for="stmtFiles" class="w-100 border border-2 border-dashed rounded-3 p-4 text-center bg-light" id="dropZone" style="border-style: dashed !important; cursor: pointer">
+          <i class="bi bi-file-earmark-pdf fs-1 text-danger"></i>
+          <div class="fw-semibold mt-1">ลากไฟล์ PDF หรือ ZIP มาวางที่นี่ หรือกดเพื่อเลือกไฟล์</div>
+          <div class="small text-muted">เลือกได้หลายไฟล์ หลายบัญชีพร้อมกัน · SCB, SCB นิติบุคคล, KBANK, BBL, TTB</div>
+          <div class="small text-primary mt-2" id="fileNames"></div>
+        </label>
+        <input type="file" name="files" id="stmtFiles" multiple accept=".pdf,.zip,application/pdf,application/zip" class="d-none">
+        <div class="row g-2 mt-2 align-items-end">
+          <div class="col-md-4">
+            <label class="form-label small mb-1">บัญชี</label>
+            <select name="account" class="form-select form-select-sm">
+              <option value="">ให้ระบบดูจากไฟล์เอง (แนะนำ)</option>
+              {% for a in accounts %}<option value="{{ a.pk }}">{{ a.name }} · {{ a.number_display }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small mb-1">รหัสผ่าน PDF <span class="text-muted">(ถ้าไฟล์ล็อกและยังไม่ได้บันทึกไว้)</span></label>
+            <input type="password" name="password" class="form-control form-control-sm" autocomplete="new-password">
+          </div>
+          <div class="col-md-4 d-grid">
+            <button class="btn btn-sm btn-success" id="uploadBtn"><i class="bi bi-upload me-1"></i>อ่านไฟล์และบันทึก</button>
+          </div>
+        </div>
+      </div>
+    </form>
+  </div>
+
+  {% if results %}
+  <div class="card shadow-sm mb-3 border-primary">
+    <div class="card-header bg-primary bg-opacity-10 fw-semibold">ผลการอ่านไฟล์ล่าสุด</div>
+    <div class="table-responsive">
+      <table class="table table-sm mb-0 align-middle small">
+        <thead><tr><th>ไฟล์</th><th>บัญชี</th><th>ช่วงวันที่</th><th class="text-end">รายการในไฟล์</th><th class="text-end">เพิ่มใหม่</th><th class="text-end">ซ้ำ (ข้าม)</th><th>หมายเหตุ</th></tr></thead>
+        <tbody>
+        {% for r in results %}
+          <tr class="{% if not r.ok %}table-danger{% elif r.warnings %}table-warning{% endif %}">
+            <td>{{ r.name }}</td>
+            <td>{% if r.account_id %}<a href="?account={{ r.account_id }}">{{ r.account }}</a>{% if r.created %} <span class="badge bg-info">บัญชีใหม่</span>{% endif %}{% endif %}</td>
+            <td>{{ r.period }}</td>
+            <td class="text-end">{{ r.rows|intcomma }}</td>
+            <td class="text-end fw-semibold text-success">{{ r.new|intcomma }}</td>
+            <td class="text-end text-muted">{{ r.dup|intcomma }}</td>
+            <td>
+              {% if not r.ok %}<i class="bi bi-x-circle text-danger"></i> {{ r.error }}
+              {% elif r.already %}<span class="text-muted">ไฟล์นี้เคยอัปโหลดแล้ว</span>
+              {% else %}{% for w in r.warnings %}<div><i class="bi bi-exclamation-triangle text-warning"></i> {{ w }}</div>{% empty %}<i class="bi bi-check-circle text-success"></i> ยอดตรง{% endfor %}{% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+
+  <form method="get" class="card shadow-sm mb-3">
+    <div class="card-body row g-2 align-items-end">
+      <div class="col-md-2">
+        <label class="form-label small mb-1">ตั้งแต่วันที่</label>
+        <input type="date" name="date_from" value="{{ f.date_from }}" class="form-control form-control-sm">
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small mb-1">ถึงวันที่</label>
+        <input type="date" name="date_to" value="{{ f.date_to }}" class="form-control form-control-sm">
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small mb-1">ประเภท</label>
+        <select name="type" class="form-select form-select-sm">
+          <option value="">ทั้งหมด</option>
+          <option value="IN" {% if f.type == 'IN' %}selected{% endif %}>เฉพาะเงินเข้า</option>
+          <option value="OUT" {% if f.type == 'OUT' %}selected{% endif %}>เฉพาะเงินออก</option>
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small mb-1">บัญชี</label>
+        <select name="account" class="form-select form-select-sm">
+          <option value="">ทุกบัญชี</option>
+          {% for a in accounts %}<option value="{{ a.pk }}" {% if f.account == a.pk|stringformat:"s" %}selected{% endif %}>{{ a.name }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small mb-1">บริษัท</label>
+        <select name="company" class="form-select form-select-sm">
+          <option value="">ทุกบริษัท</option>
+          {% for c in companies %}<option value="{{ c.pk }}" {% if f.company == c.pk|stringformat:"s" %}selected{% endif %}>{{ c }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small mb-1">หมายเหตุ</label>
+        <select name="noted" class="form-select form-select-sm">
+          <option value="">ทั้งหมด</option>
+          <option value="0" {% if f.noted == '0' %}selected{% endif %}>ยังไม่มีหมายเหตุ</option>
+          <option value="1" {% if f.noted == '1' %}selected{% endif %}>มีหมายเหตุแล้ว</option>
+        </select>
+      </div>
+      <div class="col-md-8">
+        <label class="form-label small mb-1">ค้นหา (ข้อความ / ยอดเงิน)</label>
+        <input type="text" name="q" value="{{ f.q }}" class="form-control form-control-sm" placeholder="เช่น Shopee, โอนเงิน, 464,000.00">
+      </div>
+      <div class="col-md-2 d-grid"><button class="btn btn-sm btn-primary"><i class="bi bi-search me-1"></i>ค้นหา</button></div>
+      <div class="col-md-2 d-grid"><a href="?" class="btn btn-sm btn-outline-secondary">ล้าง</a></div>
+    </div>
+  </form>
+
+  <div class="row g-2 mb-3">
+    <div class="col-6 col-md-3"><div class="card shadow-sm"><div class="card-body py-2"><div class="small text-muted">จำนวนรายการ</div><div class="fs-5 fw-semibold">{{ totals.n|intcomma }}</div></div></div></div>
+    <div class="col-6 col-md-3"><div class="card shadow-sm"><div class="card-body py-2"><div class="small text-muted">เงินเข้ารวม</div><div class="fs-5 fw-semibold text-success">{{ totals.dep|default:0|floatformat:2|intcomma }}</div></div></div></div>
+    <div class="col-6 col-md-3"><div class="card shadow-sm"><div class="card-body py-2"><div class="small text-muted">เงินออกรวม</div><div class="fs-5 fw-semibold text-danger">{{ totals.wd|default:0|floatformat:2|intcomma }}</div></div></div></div>
+    <div class="col-6 col-md-3"><div class="card shadow-sm"><div class="card-body py-2 d-flex gap-2 align-items-center h-100">
+      <a href="?{{ params }}{% if params %}&{% endif %}export=pdf" class="btn btn-sm btn-outline-danger flex-fill {% if not account %}disabled{% endif %}" title="{% if not account %}เลือกบัญชีก่อน{% endif %}"><i class="bi bi-file-earmark-pdf me-1"></i>PDF</a>
+      <a href="?{{ params }}{% if params %}&{% endif %}export=xlsx" class="btn btn-sm btn-outline-success flex-fill"><i class="bi bi-file-earmark-excel me-1"></i>Excel</a>
+    </div></div></div>
+  </div>
+  {% if not account %}<div class="small text-muted mb-2"><i class="bi bi-info-circle me-1"></i>เลือกบัญชีเพื่อดูยอดยกมา และดาวน์โหลด PDF สรุปรายงาน (เลือกวันที่ 1 ถึงสิ้นเดือน จะได้หัวรายงาน "ประจำเดือน")</div>{% endif %}
+
+  <div class="card shadow-sm">
+    <div class="table-responsive" style="max-height: 75vh">
+      <table class="table table-sm table-hover mb-0 align-middle small" id="stmtTable">
+        <thead class="table-light" style="position: sticky; top: 0; z-index: 2">
+          <tr>
+            <th>วันที่</th><th>เวลา</th><th>สถานะ</th><th class="text-end">ยอดเงินออก</th><th class="text-end">ยอดเงินเข้า</th>
+            <th class="text-end">คงเหลือ</th><th>คำอธิบาย</th><th>ช่องทาง</th>{% if not account %}<th>บัญชี</th>{% endif %}<th style="min-width: 200px">หมายเหตุ</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% if bf is not None %}
+          <tr class="table-secondary fw-semibold"><td colspan="5">ยอดยกมา</td><td class="text-end">{{ bf|floatformat:2|intcomma }}</td><td colspan="3"></td></tr>
+          {% endif %}
+          {% for t in page %}
+          <tr>
+            <td class="text-nowrap">{{ t.date|date:"d/m/Y" }}</td>
+            <td class="text-muted">{{ t.time|time:"H:i"|default:"" }}</td>
+            <td><span class="badge bg-light text-dark border">{{ t.code }}</span></td>
+            <td class="text-end text-danger fw-semibold text-nowrap">{% if t.withdrawal is not None %}{{ t.withdrawal|floatformat:2|intcomma }}{% else %}-{% endif %}</td>
+            <td class="text-end text-success fw-semibold text-nowrap">{% if t.deposit is not None %}{{ t.deposit|floatformat:2|intcomma }}{% else %}-{% endif %}</td>
+            <td class="text-end text-nowrap">{{ t.balance|floatformat:2|intcomma }}</td>
+            <td style="max-width: 320px">{{ t.description }}</td>
+            <td class="text-muted text-nowrap">{{ t.channel }}</td>
+            {% if not account %}<td class="text-muted"><a href="?{{ params }}&account={{ t.account_id }}" class="text-reset">{{ t.account.name }}</a></td>{% endif %}
+            <td><input type="text" class="form-control form-control-sm note-input" value="{{ t.note }}" data-url="{% url 'bank_statement_note' t.pk %}" placeholder="เพิ่มหมายเหตุ..." maxlength="500"></td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="10" class="text-center text-muted py-4">ยังไม่มีรายการ — อัปโหลดไฟล์ statement ด้านบน</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if page.has_other_pages %}
+    <div class="card-footer d-flex justify-content-between align-items-center small">
+      <span>หน้า {{ page.number }} / {{ page.paginator.num_pages }}</span>
+      <div class="btn-group btn-group-sm">
+        {% if page.has_previous %}<a class="btn btn-outline-secondary" href="?{{ params }}&page={{ page.previous_page_number }}">ก่อนหน้า</a>{% endif %}
+        {% if page.has_next %}<a class="btn btn-outline-secondary" href="?{{ params }}&page={{ page.next_page_number }}">ถัดไป</a>{% endif %}
+      </div>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  const input = document.getElementById('stmtFiles');
+  const zone = document.getElementById('dropZone');
+  const names = document.getElementById('fileNames');
+  const show = () => { names.textContent = Array.from(input.files).map(f => f.name).join(', '); };
+  input.addEventListener('change', show);
+  ['dragover', 'dragenter'].forEach(e => zone.addEventListener(e, ev => { ev.preventDefault(); zone.classList.add('border-primary'); }));
+  ['dragleave', 'drop'].forEach(e => zone.addEventListener(e, ev => { ev.preventDefault(); zone.classList.remove('border-primary'); }));
+  zone.addEventListener('drop', ev => { input.files = ev.dataTransfer.files; show(); });
+  document.getElementById('uploadForm').addEventListener('submit', ev => {
+    if (!input.files.length) { ev.preventDefault(); alert('กรุณาเลือกไฟล์'); return; }
+    const btn = document.getElementById('uploadBtn');
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>กำลังอ่านไฟล์...';
+  });
+
+  const csrf = document.querySelector('[name=csrfmiddlewaretoken]').value;
+  document.querySelectorAll('.note-input').forEach(el => {
+    el.addEventListener('change', () => {
+      el.classList.remove('is-valid', 'is-invalid');
+      const body = new FormData();
+      body.append('note', el.value);
+      fetch(el.dataset.url, { method: 'POST', body, headers: { 'X-CSRFToken': csrf } })
+        .then(r => r.ok ? r.json() : Promise.reject())
+        .then(d => { el.value = d.note; el.classList.add('is-valid'); setTimeout(() => el.classList.remove('is-valid'), 1500); })
+        .catch(() => el.classList.add('is-invalid'));
+    });
+    el.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); el.blur(); } });
+  });
+})();
+</script>
+{% endblock %}

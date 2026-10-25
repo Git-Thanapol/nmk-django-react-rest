@@ -1176,3 +1176,90 @@ class StockMatchLog(models.Model):
 
     def __str__(self):
         return f"{self.invoice.invoice_number}: {self.new_product.sku} x {self.quantity}"
+
+
+def bank_statement_file_path(instance, filename):
+    from datetime import date
+    return f'bank_statements/{date.today():%Y/%m}/{filename}'
+
+
+class BankAccount(models.Model):
+    """A bank account whose statement PDFs are uploaded (ticket #24)."""
+    BANK_CHOICES = [
+        ('SCB', 'ไทยพาณิชย์ (SCB)'), ('SCB_CORP', 'ไทยพาณิชย์ นิติบุคคล (SCB Business)'),
+        ('KBANK', 'กสิกรไทย (KBANK)'), ('BBL', 'กรุงเทพ (BBL)'), ('TTB', 'ทีทีบี (TTB)'),
+    ]
+    bank = models.CharField(max_length=10, choices=BANK_CHOICES)
+    account_number = models.CharField(max_length=20, unique=True, verbose_name='เลขที่บัญชี')  # digits only
+    name = models.CharField(max_length=120, verbose_name='ชื่อที่แสดง')
+    owner_name = models.CharField(max_length=200, blank=True, verbose_name='ชื่อเจ้าของบัญชี')
+    company = models.ForeignKey(Company, on_delete=models.SET_NULL, null=True, blank=True,
+                                related_name='bank_accounts', verbose_name='บริษัท')
+    # Fernet token (utils_bank_statement.encrypt_password); never shown back
+    pdf_password = models.TextField(blank=True)
+    is_active = models.BooleanField(default=True, verbose_name='ใช้งาน')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'bank_accounts'
+        ordering = ['name']
+
+    def __str__(self):
+        return self.name
+
+    @property
+    def number_display(self):
+        n = self.account_number
+        return f'{n[:3]}-{n[3]}-{n[4:9]}-{n[9:]}' if len(n) == 10 else n
+
+
+class BankStatementFile(models.Model):
+    """One uploaded statement PDF; the same file uploaded twice is kept once."""
+    account = models.ForeignKey(BankAccount, on_delete=models.CASCADE, related_name='files')
+    file = models.FileField(upload_to=bank_statement_file_path, storage=PrivateMediaStorage(), blank=True)
+    original_name = models.CharField(max_length=255)
+    sha256 = models.CharField(max_length=64)
+    size = models.PositiveIntegerField(default=0)
+    period_start = models.DateField(null=True, blank=True)
+    period_end = models.DateField(null=True, blank=True)
+    opening_balance = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True)
+    row_count = models.PositiveIntegerField(default=0)
+    new_rows = models.PositiveIntegerField(default=0)
+    warnings = models.TextField(blank=True)
+    uploaded_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='+')
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'bank_statement_files'
+        ordering = ['-uploaded_at']
+        constraints = [models.UniqueConstraint(fields=['account', 'sha256'], name='uniq_bank_statement_file')]
+
+    def __str__(self):
+        return self.original_name
+
+
+class BankTransaction(models.Model):
+    """One statement row. Money in or out, never both."""
+    account = models.ForeignKey(BankAccount, on_delete=models.CASCADE, related_name='transactions')
+    source = models.ForeignKey(BankStatementFile, on_delete=models.SET_NULL, null=True, related_name='transactions')
+    date = models.DateField(db_index=True)
+    time = models.TimeField(null=True, blank=True)
+    seq = models.PositiveIntegerField(default=0)  # order within the statement, for rows at the same minute
+    code = models.CharField(max_length=60, blank=True)
+    channel = models.CharField(max_length=80, blank=True)
+    cheque_no = models.CharField(max_length=30, blank=True)
+    withdrawal = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True)
+    deposit = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True)
+    balance = models.DecimalField(max_digits=15, decimal_places=2)
+    description = models.TextField(blank=True)
+    note = models.CharField(max_length=500, blank=True)
+    note_updated_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    note_updated_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'bank_transactions'
+        ordering = ['date', 'time', 'seq']
+        indexes = [models.Index(fields=['account', 'date'])]
+
+    def __str__(self):
+        return f'{self.account} {self.date} {self.withdrawal or self.deposit}'

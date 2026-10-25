@@ -1,0 +1,55 @@
+{% extends 'base.html' %}
+{% load humanize %}
+{% block title %}บัญชีธนาคาร{% endblock %}
+{% block page_title %}บัญชีธนาคาร (Statement){% endblock %}
+
+{% block content %}
+<div class="container-fluid px-4 py-3">
+  <div class="d-flex justify-content-between align-items-center mb-3">
+    <a href="{% url 'bank_statement_list' %}" class="btn btn-sm btn-outline-secondary"><i class="bi bi-arrow-left me-1"></i>กลับไปหน้ารายการ</a>
+    <button class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#acc-new"><i class="bi bi-plus-lg me-1"></i>เพิ่มบัญชี</button>
+  </div>
+  <div class="small text-muted mb-2">
+    <i class="bi bi-info-circle me-1"></i>บัญชีจะถูกสร้างให้อัตโนมัติเมื่ออัปโหลดไฟล์ที่มีเลขบัญชีเต็ม ·
+    ไฟล์ที่ล็อกรหัส ระบบจะลองรหัสที่บันทึกไว้ให้เอง (รหัสถูกเข้ารหัสเก็บไว้ ไม่แสดงบนหน้าจอ)
+  </div>
+  <div class="card shadow-sm">
+    <div class="table-responsive">
+      <table class="table table-sm table-hover mb-0 align-middle small">
+        <thead class="table-light">
+          <tr><th>ชื่อที่แสดง</th><th>ธนาคาร</th><th>เลขที่บัญชี</th><th>บริษัท</th><th class="text-end">รายการ</th><th>ช่วงข้อมูล</th>
+              <th class="text-end">คงเหลือล่าสุด</th><th>ความต่อเนื่อง</th><th>รหัส PDF</th><th></th></tr>
+        </thead>
+        <tbody>
+        {% for row in rows %}{% with a=row.a %}
+          <tr class="{% if not a.is_active %}text-muted{% endif %}">
+            <td class="fw-semibold"><a href="{% url 'bank_statement_list' %}?account={{ a.pk }}">{{ a.name }}</a>{% if a.owner_name %}<div class="small text-muted fw-normal">{{ a.owner_name }}</div>{% endif %}</td>
+            <td>{{ a.get_bank_display }}</td>
+            <td class="text-nowrap">{{ a.number_display }}</td>
+            <td>{{ a.company|default:"-" }}</td>
+            <td class="text-end">{{ a.n|intcomma }}</td>
+            <td class="text-nowrap">{{ a.first|date:"d/m/Y"|default:"-" }} – {{ a.last|date:"d/m/Y"|default:"" }}</td>
+            <td class="text-end">{{ row.balance|floatformat:2|intcomma|default:"-" }}</td>
+            <td>
+              {% if not a.n %}-{% elif row.gaps %}
+                <a href="{% url 'bank_account_files' a.pk %}" class="text-danger"><i class="bi bi-exclamation-triangle"></i> ยอดไม่ต่อเนื่อง {{ row.gaps|length }} จุด</a>
+              {% else %}<span class="text-success"><i class="bi bi-check-circle"></i> ต่อเนื่อง</span>{% endif %}
+            </td>
+            <td>{% if a.pdf_password %}<i class="bi bi-lock-fill text-success" title="บันทึกรหัสแล้ว"></i>{% else %}-{% endif %}</td>
+            <td class="text-nowrap text-end">
+              <a href="{% url 'bank_account_files' a.pk %}" class="btn btn-sm btn-outline-secondary" title="ไฟล์ที่อัปโหลด"><i class="bi bi-folder2-open"></i> {{ a.files_n }}</a>
+              <button class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#acc-{{ a.pk }}"><i class="bi bi-pencil"></i></button>
+            </td>
+          </tr>
+        {% endwith %}{% empty %}
+          <tr><td colspan="10" class="text-center text-muted py-4">ยังไม่มีบัญชี — อัปโหลดไฟล์ statement แล้วระบบจะสร้างให้</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+{% for row in rows %}{% include 'bank_statement/_account_modal.html' with a=row.a mid=row.a.pk %}{% endfor %}
+{% include 'bank_statement/_account_modal.html' with a=None mid='new' %}
+{% endblock %}

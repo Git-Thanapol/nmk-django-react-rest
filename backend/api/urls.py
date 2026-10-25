@@ -1,5 +1,5 @@
 from django.urls import path
-from . import views, views_staff, views_stock_match, views_tax_request
+from . import views, views_bank_statement, views_staff, views_stock_match, views_tax_request
 from django.contrib import admin
 from django.conf import settings
 from django.conf.urls.static import static
@@ -55,6 +55,17 @@ urlpatterns = [
     path('transactions/', views.transaction_view, name='transaction_list'),
     path('transactions/edit/<int:pk>/', views.transaction_view, name='transaction_edit'),
     path('transactions/attachment/<int:pk>/delete/', views.transaction_attachment_delete, name='transaction_attachment_delete'),
+
+    # --- Bank statements ---
+    path('bank-statements/', views_bank_statement.bank_statement_list, name='bank_statement_list'),
+    path('bank-statements/upload/', views_bank_statement.bank_statement_upload, name='bank_statement_upload'),
+    path('bank-statements/<int:pk>/note/', views_bank_statement.bank_statement_note, name='bank_statement_note'),
+    path('bank-statements/accounts/', views_bank_statement.bank_account_list, name='bank_account_list'),
+    path('bank-statements/accounts/new/', views_bank_statement.bank_account_save, name='bank_account_new'),
+    path('bank-statements/accounts/<int:pk>/', views_bank_statement.bank_account_save, name='bank_account_save'),
+    path('bank-statements/accounts/<int:pk>/files/', views_bank_statement.bank_account_files, name='bank_account_files'),
+    path('bank-statements/files/<int:pk>/download/', views_bank_statement.bank_file_download, name='bank_file_download'),
+    path('bank-statements/files/<int:pk>/delete/', views_bank_statement.bank_file_delete, name='bank_file_delete'),
 
     # --- Imports & Mapping ---
     path('import/platforms/', views.platform_import_view, name='platform_import'),
