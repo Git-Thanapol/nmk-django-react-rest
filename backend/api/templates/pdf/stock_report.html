@@ -1,0 +1,131 @@
+{% load static %}
+{% load humanize %}
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <title>รายงานบัญชีพิเศษและบัญชีคุมสินค้า</title>
+    <style>
+        @font-face {
+            font-family: 'Sarabun';
+            src: url('{% static "fonts/Sarabun-Regular.ttf" %}');
+        }
+        @page { size: A4 landscape; margin: 8mm 10mm; }
+        body { font-family: 'Sarabun', sans-serif; font-size: 10px; color: #000; margin: 0; }
+
+        .page { page-break-after: always; height: 190mm; position: relative; }
+        .page:last-child { page-break-after: auto; }
+
+        .head { width: 100%; border-collapse: collapse; margin-bottom: 2mm; }
+        .head td { vertical-align: top; padding: 0; line-height: 1.45; }
+        .title { font-weight: bold; font-size: 12px; }
+
+        .grid { width: 100%; border-collapse: collapse; table-layout: fixed; border: 1px solid #000; }
+        .grid th { font-weight: normal; text-align: center; padding: 1px 3px; border-bottom: 1px solid #000; }
+        .grid td { padding: 0 3px; height: 4.6mm; white-space: nowrap; overflow: hidden; }
+        .grid .sec { border-left: 1px solid #000; }
+        .grid .group th { font-weight: bold; }
+        .grid .product td { border-top: 1px solid #000; padding-top: 2px; height: auto; }
+        .grid .total td.n { padding-top: 2px; }
+        .grid .total td.n span { display: block; border-top: 1px solid #000; padding-top: 1px; }
+        .r { text-align: right; }
+        .more, .end { text-align: center; margin-top: 2mm; }
+        .more { position: absolute; bottom: 0; width: 100%; }
+    </style>
+</head>
+<body>
+{% for lines in pages %}
+<div class="page">
+    <table class="head">
+        <tr>
+            <td style="width: 25%">{{ printed_date }}<br>{{ printed_time }}<br>เลขประจำตัวผู้เสียภาษี : {{ company_tax_id }}</td>
+            <td style="width: 50%; text-align: center">
+                <div class="title">{{ company_name }}</div>
+                <div>- รายงานบัญชีพิเศษและบัญชีคุมสินค้า -</div>
+                <div>{{ period }}</div>
+            </td>
+            <td style="width: 25%; text-align: right">Page {{ forloop.counter }}</td>
+        </tr>
+    </table>
+
+    <table class="grid">
+        <colgroup>
+            <col style="width: 7.5%"><col style="width: 3.5%"><col style="width: 13%">
+            <col style="width: 7%"><col style="width: 9%"><col style="width: 9.5%">
+            <col style="width: 7%"><col style="width: 9%"><col style="width: 9.5%">
+            <col style="width: 7%"><col style="width: 9%"><col style="width: 9.5%">
+        </colgroup>
+        <thead>
+            <tr class="group">
+                <th colspan="3"></th>
+                <th colspan="3" class="sec">รายการรับ</th>
+                <th colspan="3" class="sec">รายการจ่าย</th>
+                <th colspan="3" class="sec">คงเหลือ</th>
+            </tr>
+            <tr>
+                <th>วันที่</th><th>T/C</th><th>เลขที่ใบกำกับ</th>
+                <th class="sec">จำนวน</th><th>ต้นทุนเฉลี่ย</th><th>รวมเป็นเงิน</th>
+                <th class="sec">จำนวน</th><th>ต้นทุนเฉลี่ย</th><th>รวมเป็นเงิน</th>
+                <th class="sec">จำนวน</th><th>ต้นทุนเฉลี่ย</th><th>รวมเป็นเงิน</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for line in lines %}{% with b=line.block %}
+            {% if line.kind == 'product' %}
+            <tr class="product">
+                <td colspan="3">รหัสสินค้า : {{ b.sku }} &nbsp;&nbsp;&nbsp; หน่วยนับ :<br>ชื่อสินค้า &nbsp;: {{ b.name }}</td>
+                <td colspan="3" class="sec"></td><td colspan="3" class="sec"></td><td colspan="3" class="sec"></td>
+            </tr>
+            {% elif line.kind == 'bf' %}
+            <tr>
+                <td>{{ start_thai }}</td><td>B/F</td><td></td>
+                <td class="sec"></td><td></td><td></td>
+                <td class="sec"></td><td></td><td></td>
+                <td class="sec r">{{ b.bf.qty|floatformat:4|intcomma }}</td>
+                <td class="r">{{ b.bf.cost|floatformat:4|intcomma }}</td>
+                <td class="r">{{ b.bf.amount|floatformat:4|intcomma }}</td>
+            </tr>
+            {% elif line.kind == 'tx' %}{% with t=line.tx %}
+            <tr>
+                <td>{{ t.thai_date }}</td><td>{{ t.type }}</td><td>{{ t.ref }}</td>
+                {% if t.is_in %}
+                <td class="sec r">{{ t.qty|floatformat:4|intcomma }}</td>
+                <td class="r">{{ t.cost|floatformat:4|intcomma }}</td>
+                <td class="r">{{ t.amount|floatformat:4|intcomma }}</td>
+                <td class="sec"></td><td></td><td></td>
+                {% else %}
+                <td class="sec"></td><td></td><td></td>
+                <td class="sec r">{{ t.qty|floatformat:4|intcomma }}</td>
+                <td class="r">{{ t.cost|floatformat:4|intcomma }}</td>
+                <td class="r">{{ t.amount|floatformat:4|intcomma }}</td>
+                {% endif %}
+                <td class="sec r">{{ t.bal_qty|floatformat:4|intcomma }}</td>
+                <td class="r">{{ t.bal_cost|floatformat:4|intcomma }}</td>
+                <td class="r">{{ t.bal_amount|floatformat:4|intcomma }}</td>
+            </tr>
+            {% endwith %}{% else %}
+            <tr class="total">
+                <td colspan="3"></td>
+                <td class="sec r n"><span>{{ b.in_qty|floatformat:4|intcomma }}</span></td>
+                <td class="r n"><span>{{ b.in_cost|floatformat:4|intcomma }}</span></td>
+                <td class="r n"><span>{{ b.in_amount|floatformat:4|intcomma }}</span></td>
+                <td class="sec r n"><span>{{ b.out_qty|floatformat:4|intcomma }}</span></td>
+                <td class="r n"><span>{{ b.out_cost|floatformat:4|intcomma }}</span></td>
+                <td class="r n"><span>{{ b.out_amount|floatformat:4|intcomma }}</span></td>
+                <td class="sec r n"><span>{{ b.end.qty|floatformat:4|intcomma }}</span></td>
+                <td class="r n"><span>{{ b.end.cost|floatformat:4|intcomma }}</span></td>
+                <td class="r n"><span>{{ b.end.amount|floatformat:4|intcomma }}</span></td>
+            </tr>
+            {% endif %}
+            {% endwith %}{% endfor %}
+            {% if empty %}
+            <tr><td colspan="12" style="text-align: center; height: 10mm;">ไม่มีความเคลื่อนไหวของสินค้าในช่วงที่เลือก</td></tr>
+            {% endif %}
+        </tbody>
+    </table>
+
+    {% if forloop.last %}<div class="end">*** จบรายงาน ***</div>{% else %}<div class="more">- ต่อ -</div>{% endif %}
+</div>
+{% endfor %}
+</body>
+</html>

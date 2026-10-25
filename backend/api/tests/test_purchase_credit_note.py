@@ -5,7 +5,8 @@ import openpyxl
 import pytest
 
 from api.models import PurchaseCreditNote, PurchaseItem
-from api.utils_reports import generate_purchase_tax_report, generate_stock_report
+from api.utils_reports import generate_purchase_tax_report
+from api.utils_stock_report import generate_stock_report
 
 from .factories import ProductFactory, PurchaseItemFactory, PurchaseOrderFactory
 

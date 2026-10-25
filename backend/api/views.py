@@ -90,9 +90,9 @@ from .utils_reports import (
     generate_purchase_tax_pdf,
     generate_sales_tax_pdf,
     generate_sales_tax_report,
-    generate_stock_report,
     generate_combined_tax_report,
 )
+from .utils_stock_report import generate_stock_report, generate_stock_report_pdf
 from .utils_tax_request import is_admin_staff
 from .tasks import run_import_background, run_purchase_pdf_import
 from .utils_llm import chat as llm_chat, help_ask as llm_help_ask, suggest_product_matches, LLMUnavailable
@@ -1767,9 +1767,12 @@ def report_dashboard_view(request):
 
         # --- Report 3: Stock Report ---
         elif report_type == 'stock_report':
-            # Note: Stock report usually needs a specific company to make sense of 'Actual Stock'.
-            # If 'all', it aggregates everything.
-            return generate_stock_report(target_company, start_date, end_date) # target_company might be None
+            # No product picked = every product with stock or movement (ticket #21)
+            product_ids = [int(p) for p in request.POST.getlist('products') if p.isdigit()]
+            if request.POST.get('format') == 'pdf':
+                return generate_stock_report_pdf(target_company, start_date, end_date, product_ids,
+                                                 base_url=request.build_absolute_uri('/'))
+            return generate_stock_report(target_company, start_date, end_date, product_ids)
 
         # --- Report 4: Combined Tax Report (NEW) ---
         elif report_type == 'combined_tax':
@@ -1796,7 +1799,8 @@ def report_dashboard_view(request):
 
     context = {
         'form': form,
-        'page_title': 'Reports Center'
+        'page_title': 'Reports Center',
+        'products': Product.objects.order_by('sku').only('pk', 'sku', 'name'),
     }
     return render(request, 'reports.html', context)
 
