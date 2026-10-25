@@ -667,24 +667,45 @@ class Transaction(models.Model):
     transaction_date = models.DateField(default=timezone.now)
     type = models.CharField(max_length=10, choices=TRANSACTION_TYPES)
     category = models.CharField(max_length=20, choices=CATEGORY_CHOICES)
-    amount = models.DecimalField(max_digits=10, decimal_places=2, validators=[MinValueValidator(0.01)])
+    # Before VAT, as in the old program (ticket #23)
+    amount = models.DecimalField(max_digits=12, decimal_places=2, validators=[MinValueValidator(0.01)],
+                                 verbose_name='จำนวนเงิน')
+    discount_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0, verbose_name='ส่วนลด')
+    tax_percent = models.DecimalField(max_digits=5, decimal_places=2, default=0, verbose_name='อัตราภาษี')
+    tax_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0, editable=False)
+    total_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0, editable=False)
+    tax_sequence_number = models.CharField(max_length=100, blank=True, verbose_name='เลขที่ลำดับภาษี')
+    tax_sender_date = models.DateField(null=True, blank=True, verbose_name='วันที่กำหนดส่งภาษี')
     description = models.TextField()
-    reference = models.CharField(max_length=100, blank=True)  # For external reference
+    reference = models.CharField(max_length=100, blank=True)  # Vendor's receipt / tax invoice number
     created_by = models.ForeignKey('auth.User', on_delete=models.PROTECT)
     created_at = models.DateTimeField(auto_now_add=True)
-    
+
     class Meta:
         db_table = 'transactions'
         unique_together = ['company', 'transaction_number']
         ordering = ['-transaction_date']
-    
+
     def __str__(self):
         return f"{self.transaction_number} - {self.description} ({self.company})"
-    
+
+    @property
+    def net_amount(self):
+        """ยอดเงินสุทธิ: before VAT, after the discount."""
+        return (self.amount or Decimal('0')) - (self.discount_amount or Decimal('0'))
+
+    def save(self, *args, **kwargs):
+        net = self.net_amount
+        self.tax_amount = (net * Decimal(str(self.tax_percent or 0)) / Decimal('100')).quantize(Decimal('0.01'))
+        self.total_amount = net + self.tax_amount
+        if kwargs.get('update_fields') is not None:
+            kwargs['update_fields'] = set(kwargs['update_fields']) | {'tax_amount', 'total_amount'}
+        super().save(*args, **kwargs)
+
     @property
     def signed_amount(self):
         """Return positive for income, negative for expense"""
-        return self.amount if self.type == 'INCOME' else -self.amount
+        return self.total_amount if self.type == 'INCOME' else -self.total_amount
 
 class TransactionAttachment(models.Model):
     """File attachments for a transaction"""

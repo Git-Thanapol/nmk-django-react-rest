@@ -94,6 +94,7 @@ from .utils_reports import (
     generate_combined_tax_pdf,
 )
 from .utils_stock_report import generate_stock_report, generate_stock_report_pdf
+from .utils_expense_report import generate_expense_report, generate_expense_report_pdf
 from .utils_tax_request import is_admin_staff
 from .tasks import run_import_background, run_purchase_pdf_import
 from .utils_llm import chat as llm_chat, help_ask as llm_help_ask, suggest_product_matches, LLMUnavailable
@@ -792,8 +793,9 @@ def transaction_view(request, pk=None):
         form = TransactionForm(request.POST, instance=transaction_instance)
         if form.is_valid():
             transaction = form.save(commit=False)
-            transaction.created_by = request.user
-            transaction.company = Company.objects.first()
+            if not transaction.pk:
+                transaction.created_by = request.user
+            # The company picked in the form is kept (it used to be forced to the first company)
             transaction.save()
             for f in request.FILES.getlist('attachments'):
                 TransactionAttachment.objects.create(transaction=transaction, file=f)
@@ -814,7 +816,9 @@ def transaction_view(request, pk=None):
             Q(transaction_number__icontains=search_query) | 
             Q(reference__icontains=search_query) |
             Q(description__icontains=search_query) |
-            Q(amount__icontains=search_query)
+            Q(amount__icontains=search_query) |
+            Q(total_amount__icontains=search_query) |
+            Q(tax_sequence_number__icontains=search_query)
         )
 
     # --- B. Dropdown Filters (Type & Category) ---
@@ -1700,6 +1704,14 @@ def _credit_notes_for_report(company_filter, start_date, end_date, report_basis)
     return qs.filter(tax_sender_date__range=[start_date, end_date])
 
 
+def _expenses_for_report(company_filter, start_date, end_date, report_basis):
+    """Expenses with input VAT in the period — same date basis as purchase orders (ticket #23)."""
+    qs = Transaction.objects.filter(type='EXPENSE', tax_amount__gt=0, **company_filter).select_related('vendor')
+    if report_basis == 'create_date':
+        return qs.filter(transaction_date__range=[start_date, end_date]).order_by('transaction_date', 'id')
+    return qs.filter(tax_sender_date__range=[start_date, end_date]).order_by('tax_sender_date', 'id')
+
+
 def _sales_credit_notes_for_report(company_filter, start_date, end_date, report_basis):
     """Issued sales credit notes in the period — same date basis as sales tax invoices."""
     qs = SalesCreditNote.objects.filter(status='ISSUED', **company_filter).select_related('invoice__vendor')
@@ -1740,12 +1752,14 @@ def report_dashboard_view(request):
                                    .order_by('tax_sender_date')
 
             cn_qs = _credit_notes_for_report(company_filter, start_date, end_date, report_basis)
+            exp_qs = _expenses_for_report(company_filter, start_date, end_date, report_basis)
             report_company = target_company or company_name_for_report
             if request.POST.get('format') == 'pdf':
                 return generate_purchase_tax_pdf(queryset, report_company, start_date, end_date, report_basis,
-                                                 credit_notes=cn_qs, base_url=request.build_absolute_uri('/'))
+                                                 credit_notes=cn_qs, base_url=request.build_absolute_uri('/'),
+                                                 expenses=exp_qs)
             return generate_purchase_tax_report(queryset, report_company, start_date, end_date, report_basis,
-                                                credit_notes=cn_qs)
+                                                credit_notes=cn_qs, expenses=exp_qs)
             
         # --- Report 2: Sales Tax ---
         elif report_type == 'sales_tax':
@@ -1775,6 +1789,13 @@ def report_dashboard_view(request):
                                                  base_url=request.build_absolute_uri('/'))
             return generate_stock_report(target_company, start_date, end_date, product_ids)
 
+        # --- Report 5: Company expenses by category (ticket #23) ---
+        elif report_type == 'expense_report':
+            if request.POST.get('format') == 'pdf':
+                return generate_expense_report_pdf(target_company, start_date, end_date,
+                                                   base_url=request.build_absolute_uri('/'))
+            return generate_expense_report(target_company, start_date, end_date)
+
         # --- Report 4: Combined Tax Report (NEW) ---
         elif report_type == 'combined_tax':
             # We fetch both lists here and pass them to the generator
@@ -1797,13 +1818,14 @@ def report_dashboard_view(request):
             scn_qs = _sales_credit_notes_for_report(company_filter, start_date, end_date, report_basis)
             po_qs = po_qs.select_related('vendor')
             inv_qs = inv_qs.select_related('vendor')
+            exp_qs = _expenses_for_report(company_filter, start_date, end_date, report_basis)
             report_company = target_company or company_name_for_report
             if request.POST.get('format') == 'pdf':
                 return generate_combined_tax_pdf(po_qs, inv_qs, report_company, start_date, end_date, report_basis,
                                                  credit_notes=cn_qs, sales_credit_notes=scn_qs,
-                                                 base_url=request.build_absolute_uri('/'))
+                                                 base_url=request.build_absolute_uri('/'), expenses=exp_qs)
             return generate_combined_tax_report(po_qs, inv_qs, report_company, start_date, end_date, report_basis,
-                                                credit_notes=cn_qs, sales_credit_notes=scn_qs)
+                                                credit_notes=cn_qs, sales_credit_notes=scn_qs, expenses=exp_qs)
 
     context = {
         'form': form,
@@ -2273,7 +2295,7 @@ def get_source_details(request):
         data['vendor_name'] = obj.vendor.name
     elif source_type == 'trans':
         obj = Transaction.objects.get(id=source_id)
-        data['amount'] = obj.amount
+        data['amount'] = obj.net_amount  # ยอดก่อนภาษี หลังส่วนลด
         data['vendor_id'] = obj.vendor.id if obj.vendor else None
         data['vendor_name'] = obj.vendor.name if obj.vendor else ''
         

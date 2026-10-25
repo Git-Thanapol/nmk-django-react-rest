@@ -21,26 +21,33 @@ def get_thai_month_year(date_obj):
     ]
     return f"{thai_months[date_obj.month]} ปี พ.ศ. {date_obj.year + 543}"
 
-def _purchase_tax_rows(queryset, credit_notes, report_basis):
-    """Purchase orders plus credit notes (negative), in date order for the chosen basis."""
+def _purchase_tax_rows(queryset, credit_notes, report_basis, expenses=None):
+    """Purchase orders, expenses with input VAT and credit notes (negative), in date order for the chosen basis."""
     rows = []
     for po in queryset:
         rows.append({
             'sort': po.order_date if report_basis == 'create_date' else po.tax_sender_date,
             'date': po.order_date, 'doc_no': po.vendor_invoice_number or po.po_number, 'vendor': po.vendor,
-            'value': po.pre_vat_amount, 'vat': po.tax_amount,
+            'value': po.pre_vat_amount, 'vat': po.tax_amount, 'kind': 'PO',
+        })
+    for tx in expenses or []:
+        rows.append({
+            'sort': tx.transaction_date if report_basis == 'create_date' else tx.tax_sender_date,
+            'date': tx.transaction_date, 'doc_no': tx.reference or tx.transaction_number, 'vendor': tx.vendor,
+            'value': tx.net_amount, 'vat': tx.tax_amount, 'kind': 'EXP',
         })
     for cn in credit_notes or []:
         rows.append({
             'sort': cn.issue_date if report_basis == 'create_date' else cn.tax_sender_date,
             'date': cn.issue_date, 'doc_no': f"{cn.credit_note_number} (ลดหนี้)",
             'vendor': cn.purchase_order.vendor,
-            'value': -cn.pre_vat_amount, 'vat': -cn.tax_amount,
+            'value': -cn.pre_vat_amount, 'vat': -cn.tax_amount, 'kind': 'CN',
         })
     rows.sort(key=lambda r: r['sort'] or date.min)  # stable: keeps PO queryset order
     return rows
 
-def generate_purchase_tax_report(queryset, company, start_date, end_date, report_basis='create_date', credit_notes=None):
+def generate_purchase_tax_report(queryset, company, start_date, end_date, report_basis='create_date', credit_notes=None,
+                                 expenses=None):
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Purchase Tax Report"
@@ -91,7 +98,7 @@ def generate_purchase_tax_report(queryset, company, start_date, end_date, report
     total_value = 0
     total_vat = 0
 
-    for row in _purchase_tax_rows(queryset, credit_notes, report_basis):
+    for row in _purchase_tax_rows(queryset, credit_notes, report_basis, expenses):
         po_date = row['date']
         thai_date = f"{po_date.day:02d}/{po_date.month:02d}/{po_date.year+543}"
         vendor_name = row['vendor'].name if row['vendor'] else "Unknown"
@@ -147,12 +154,12 @@ def generate_purchase_tax_report(queryset, company, start_date, end_date, report
 PURCHASE_TAX_PDF_ROWS = 28  # rows per landscape A4 page, as in the client's sample
 
 def generate_purchase_tax_pdf(queryset, company, start_date, end_date, report_basis='create_date',
-                              credit_notes=None, base_url=None):
+                              credit_notes=None, base_url=None, expenses=None):
     """Same rows as the Excel purchase tax report, laid out like the client's PDF sample."""
     import weasyprint
     from django.template.loader import render_to_string
 
-    rows = _purchase_tax_rows(queryset, credit_notes, report_basis)
+    rows = _purchase_tax_rows(queryset, credit_notes, report_basis, expenses)
     for i, r in enumerate(rows, 1):
         r['seq'] = i
         r['thai_date'] = f"{r['date'].day:02d}/{r['date'].month:02d}/{r['date'].year + 543}"
@@ -341,14 +348,14 @@ def generate_sales_tax_pdf(queryset, company, start_date, end_date, report_basis
 COMBINED_TAX_PDF_ROWS = 28  # same page size as the purchase and sales tax PDFs
 
 
-def _combined_tax_rows(po_qs, inv_qs, credit_notes, sales_credit_notes, report_basis):
+def _combined_tax_rows(po_qs, inv_qs, credit_notes, sales_credit_notes, report_basis, expenses=None):
     """Purchase and sales tax rows in one date-ordered list, built from the same rows as the two tax reports."""
     rows = []
-    for r in _purchase_tax_rows(po_qs, credit_notes, report_basis):
+    for r in _purchase_tax_rows(po_qs, credit_notes, report_basis, expenses):
         vendor = r['vendor']
         rows.append({
             'sort': r['sort'], 'date': r['date'], 'side': 0, 'doc_no': r['doc_no'],
-            'type': 'ลดหนี้ซื้อ' if r['value'] < 0 else 'ซื้อ',
+            'type': {'PO': 'ซื้อ', 'EXP': 'ค่าใช้จ่าย', 'CN': 'ลดหนี้ซื้อ'}[r['kind']],
             'name': vendor.name if vendor else 'Unknown', 'tax_id': (getattr(vendor, 'tax_id', '') or ''),
             'branch': (getattr(vendor, 'branch_number', '') or ''),
             'buy_value': r['value'], 'buy_vat': r['vat'], 'sell_value': None, 'sell_vat': None,
@@ -383,7 +390,7 @@ def _basis_text(report_basis):
 
 
 def generate_combined_tax_report(po_qs, inv_qs, company, start_date, end_date, report_basis='create_date', credit_notes=None,
-                                 sales_credit_notes=None):
+                                 sales_credit_notes=None, expenses=None):
     """One date-ordered table of purchase and sales tax, laid out like the purchase/sales tax reports (ticket #22)."""
     wb = openpyxl.Workbook()
     ws = wb.active
@@ -425,7 +432,7 @@ def generate_combined_tax_report(po_qs, inv_qs, company, start_date, end_date, r
     ws.print_title_rows = '1:6'
     ws.freeze_panes = 'A7'
 
-    rows = _combined_tax_rows(po_qs, inv_qs, credit_notes, sales_credit_notes, report_basis)
+    rows = _combined_tax_rows(po_qs, inv_qs, credit_notes, sales_credit_notes, report_basis, expenses)
     current_row = 7
     for r in rows:
         data = [
@@ -473,13 +480,13 @@ def generate_combined_tax_report(po_qs, inv_qs, company, start_date, end_date, r
 
 
 def generate_combined_tax_pdf(po_qs, inv_qs, company, start_date, end_date, report_basis='create_date', credit_notes=None,
-                              sales_credit_notes=None, base_url=None):
+                              sales_credit_notes=None, base_url=None, expenses=None):
     """Same rows as the combined Excel, laid out like the purchase/sales tax PDFs."""
     import weasyprint
     from django.template.loader import render_to_string
 
     money = lambda v: '' if v is None else f"{v:,.2f}"
-    rows = _combined_tax_rows(po_qs, inv_qs, credit_notes, sales_credit_notes, report_basis)
+    rows = _combined_tax_rows(po_qs, inv_qs, credit_notes, sales_credit_notes, report_basis, expenses)
     for r in rows:
         r['fmt'] = {k: money(r[k]) for k in ('buy_value', 'buy_vat', 'sell_value', 'sell_vat')}
     t = _combined_totals(rows)

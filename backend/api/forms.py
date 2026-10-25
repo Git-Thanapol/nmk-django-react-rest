@@ -99,14 +99,19 @@ class ProductForm(forms.ModelForm):
 class TransactionForm(forms.ModelForm):
     class Meta:
         model = Transaction
-        fields = ['transaction_number', 'transaction_date', 'type', 'category', 'amount', 'reference', 'description','company','vendor']
+        fields = ['transaction_number', 'transaction_date', 'type', 'category', 'amount', 'discount_amount', 'tax_percent',
+                  'tax_sequence_number', 'tax_sender_date', 'reference', 'description', 'company', 'vendor']
         widgets = {
             'transaction_number': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'ตัวอย่างเช่น .. TX-2024-001'}),
-            'transaction_date': forms.DateInput(attrs={'class': 'form-control', 'type': 'date'}),
+            'transaction_date': forms.DateInput(attrs={'class': 'form-control', 'type': 'date'}, format='%Y-%m-%d'),
             'type': forms.Select(attrs={'class': 'form-select'}),
             'category': forms.Select(attrs={'class': 'form-select'}),
-            'amount': forms.NumberInput(attrs={'class': 'form-control', 'step': '0.01', 'placeholder': '0.00'}),
-            'reference': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'หมายเลขอ้างอิง / หมายเลขใบเสร็จ (ถ้ามี)'}),
+            'amount': forms.NumberInput(attrs={'class': 'form-control text-end', 'step': '0.01', 'placeholder': '0.00', 'id': 'tx_amount'}),
+            'discount_amount': forms.NumberInput(attrs={'class': 'form-control text-end', 'step': '0.01', 'min': '0', 'id': 'tx_discount'}),
+            'tax_percent': forms.NumberInput(attrs={'class': 'form-control text-end', 'step': '0.01', 'min': '0', 'id': 'tx_tax_percent'}),
+            'tax_sequence_number': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'เลขที่ลำดับภาษี'}),
+            'tax_sender_date': forms.DateInput(attrs={'class': 'form-control', 'type': 'date'}, format='%Y-%m-%d'),
+            'reference': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'เลขที่ใบเสร็จ / ใบกำกับภาษีของผู้ขาย'}),
             'description': forms.Textarea(attrs={'class': 'form-control', 'rows': 2, 'placeholder': 'อธิบายรายละเอียด...'}),
             'company': forms.Select(attrs={'class': 'form-select'}),
             'vendor': forms.Select(attrs={'class': 'form-select'}),
@@ -117,10 +122,24 @@ class TransactionForm(forms.ModelForm):
         # Set default date to today if not editing
         self.fields['company'].queryset = Company.objects.filter(is_active=True).only('id', 'name')
         self.fields['vendor'].queryset = Vendor.objects.filter(is_active=True)
+        self.fields['discount_amount'].required = False
+        self.fields['tax_percent'].required = False
         if not self.instance.pk:
 
             from django.utils import timezone
             self.fields['transaction_date'].initial = timezone.now().date()
+            self.fields['tax_percent'].initial = Decimal('7.00')
+
+    def clean(self):
+        cleaned = super().clean()
+        cleaned['discount_amount'] = cleaned.get('discount_amount') or Decimal('0')
+        cleaned['tax_percent'] = cleaned.get('tax_percent') or Decimal('0')
+        if cleaned['discount_amount'] > (cleaned.get('amount') or 0):
+            self.add_error('discount_amount', 'ส่วนลดต้องไม่เกินจำนวนเงิน')
+        if (cleaned['tax_percent'] > 0 and cleaned.get('type') == 'EXPENSE'
+                and not (cleaned.get('reference') and cleaned.get('vendor'))):
+            self.add_error('reference', 'รายจ่ายที่มีภาษีซื้อ ต้องระบุผู้ขายและเลขที่ใบกำกับภาษี เพื่อแสดงในรายงานภาษีซื้อ')
+        return cleaned
 
 class PurchaseOrderForm(forms.ModelForm):
     class Meta:
