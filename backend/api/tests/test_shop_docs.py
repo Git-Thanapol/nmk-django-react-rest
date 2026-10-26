@@ -51,6 +51,11 @@ def _post_doc(client, kind, shop, **extra):
     return client.post(reverse('staff_shopdoc_new', args=[kind]), data)
 
 
+def _make_receipt(client, shop):
+    _post_doc(client, 'receipt', shop)
+    return ShopDocument.objects.latest('id')
+
+
 @pytest.mark.django_db
 class TestNumbering:
     def test_prefix_uses_buddhist_year(self):
@@ -220,6 +225,20 @@ class TestListAndAccess:
     def test_product_search(self, admin_client, product):
         resp = admin_client.get(reverse('staff_shopdoc_products') + f'?q={product.name[:4]}')
         assert resp.json()['products'][0]['id'] == product.pk
+
+    def test_shop_edit_page_with_images(self, admin_client, shop, settings, tmp_path):
+        from django.core.files.base import ContentFile
+        settings.PRIVATE_MEDIA_ROOT = str(tmp_path)
+        png = (b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89'
+               b'\x00\x00\x00\nIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82')
+        shop.logo.save('l.png', ContentFile(png))
+        shop.signature.save('s.png', ContentFile(png))
+        assert admin_client.get(reverse('staff_shopdoc_shop_edit', args=[shop.pk])).status_code == 200
+        assert admin_client.get(reverse('staff_shopdoc_shops')).status_code == 200
+        img = admin_client.get(reverse('staff_shopdoc_shop_image', args=[shop.pk, 'logo']))
+        assert img.status_code == 200 and b''.join(img.streaming_content) == png
+        pdf = admin_client.get(reverse('staff_shopdoc_pdf', args=[_make_receipt(admin_client, shop).pk]))
+        assert pdf.content[:4] == b'%PDF'
 
     def test_shop_settings_save(self, admin_client, shop):
         data = {'name': 'Namkangmobile', 'address': shop.address, 'phone': '02', 'email': 'a@b.c',

@@ -118,8 +118,9 @@ class ShopForm(forms.ModelForm):
             'contact_line': forms.TextInput(attrs={'class': 'form-control'}),
             'contact_tiktok': forms.TextInput(attrs={'class': 'form-control'}),
             'contact_shop': forms.TextInput(attrs={'class': 'form-control'}),
-            'logo': forms.ClearableFileInput(attrs={'class': 'form-control', 'accept': 'image/*'}),
-            'signature': forms.ClearableFileInput(attrs={'class': 'form-control', 'accept': 'image/*'}),
+            # Plain FileInput: the clearable widget asks the private storage for a URL and crashes
+            'logo': forms.FileInput(attrs={'class': 'form-control', 'accept': 'image/*'}),
+            'signature': forms.FileInput(attrs={'class': 'form-control', 'accept': 'image/*'}),
             'is_active': forms.CheckboxInput(attrs={'class': 'form-check-input'}),
         }
 
