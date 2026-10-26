@@ -26,6 +26,7 @@
           <li class="nav-item"><a class="nav-link {% if '/staff/vat-buy-summary/' in request.path %}active{% endif %}" href="{% url 'staff_vat_buy_summary' %}">สรุปเอกสารซื้อ</a></li>
           <li class="nav-item"><a class="nav-link {% if '/staff/vat-stock/' in request.path %}active{% endif %}" href="{% url 'staff_vat_stock' %}">VAT คงเหลือ</a></li>
           <li class="nav-item"><a class="nav-link {% if '/staff/tax-requests/' in request.path %}active{% endif %}" href="{% url 'staff_tax_request_list' %}">คำขอใบกำกับภาษี</a></li>
+          <li class="nav-item"><a class="nav-link {% if '/shop-docs/' in request.path %}active{% endif %}" href="{% url 'staff_shopdoc_list' %}">เอกสารหน้าร้าน</a></li>
         </ul>
         <span class="navbar-text me-3"><i class="bi bi-person-circle me-1"></i>{{ request.user.get_full_name|default:request.user.username }}</span>
         <a class="btn btn-sm btn-outline-light" href="{% url 'staff_logout' %}">ออกจากระบบ</a>

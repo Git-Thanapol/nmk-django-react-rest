@@ -1281,3 +1281,116 @@ class BankPendingNote(models.Model):
     @property
     def key(self):
         return (self.account_number, self.date, self.time, self.amount, self.balance)
+
+
+# ---------------------------------------------------------------------------
+# Shop-front documents: quotation, receipt, warranty letter (ticket #25)
+# ---------------------------------------------------------------------------
+
+def shop_image_path(instance, filename):
+    import os
+    import uuid
+    ext = os.path.splitext(filename)[1].lower() or '.png'
+    return f'shops/{uuid.uuid4().hex}{ext}'
+
+
+class Shop(models.Model):
+    """A retail shop that issues customer documents. Not a legal company: no VAT, no stock."""
+    code = models.SlugField(max_length=20, unique=True)
+    name = models.CharField(max_length=100, verbose_name='ชื่อร้าน')
+    address = models.TextField(blank=True, verbose_name='ที่อยู่')
+    phone = models.CharField(max_length=50, blank=True, verbose_name='โทร')
+    email = models.CharField(max_length=100, blank=True, verbose_name='อีเมล')
+    logo = models.ImageField(upload_to=shop_image_path, storage=PrivateMediaStorage(), blank=True, null=True)
+    signature = models.ImageField(upload_to=shop_image_path, storage=PrivateMediaStorage(), blank=True, null=True,
+                                  verbose_name='ลายเซ็น')
+    warranty_terms = models.TextField(blank=True, verbose_name='เงื่อนไขการรับประกัน (ท้ายใบเสร็จ)')
+    warranty_footer = models.CharField(max_length=300, blank=True, verbose_name='ช่องทางติดต่อท้ายหนังสือรับประกัน')
+    sort_order = models.PositiveIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = 'shops'
+        ordering = ['sort_order', 'id']
+
+    def __str__(self):
+        return self.name
+
+
+class ShopDocument(models.Model):
+    DOC_TYPES = [('QUOTATION', 'ใบเสนอราคา'), ('RECEIPT', 'ใบเสร็จรับเงิน'), ('WARRANTY', 'หนังสือรับประกัน')]
+    STATUS_CHOICES = [('ACTIVE', 'ใช้งาน'), ('CANCELLED', 'ยกเลิก')]
+    WARRANTY_TYPES = [('GENERAL', 'ทั่วไป'), ('SAMSUNG', 'Samsung'), ('APPLE', 'Apple')]
+    SERIES = {'QUOTATION': 'SV', 'RECEIPT': 'SV', 'WARRANTY': 'WR'}
+
+    shop = models.ForeignKey(Shop, on_delete=models.PROTECT, related_name='documents')
+    doc_type = models.CharField(max_length=10, choices=DOC_TYPES)
+    number = models.CharField(max_length=20)
+    date = models.DateField()
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='ACTIVE')
+    customer_name = models.CharField(max_length=200, blank=True)
+    customer_address = models.TextField(blank=True)
+    customer_phone = models.CharField(max_length=50, blank=True)
+    payment_note = models.CharField(max_length=200, blank=True, verbose_name='โอนชำระ')
+    terms = models.TextField(blank=True, verbose_name='เงื่อนไขการรับประกัน')
+    remark = models.TextField(blank=True)
+    total = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    source = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True, related_name='derived',
+                               help_text='The quotation or receipt this document was made from')
+    # Warranty letter
+    warranty_type = models.CharField(max_length=10, choices=WARRANTY_TYPES, blank=True)
+    product_text = models.CharField(max_length=300, blank=True, verbose_name='รุ่นสินค้า')
+    serial_no = models.CharField(max_length=100, blank=True)
+    activated_on = models.DateField(null=True, blank=True, verbose_name='วันที่เปิดใช้งานจริง')
+    warranty_months = models.PositiveSmallIntegerField(null=True, blank=True)
+    warranty_until = models.DateField(null=True, blank=True)
+    warranty_reason = models.TextField(blank=True)
+    # Audit trail
+    created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='shop_documents')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    updated_at = models.DateTimeField(auto_now=True)
+    printed_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    printed_at = models.DateTimeField(null=True, blank=True)
+    print_count = models.PositiveIntegerField(default=0)
+    cancelled_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'shop_documents'
+        ordering = ['-date', '-id']
+        constraints = [models.UniqueConstraint(fields=['shop', 'number'], name='uniq_shop_document_number')]
+        indexes = [models.Index(fields=['doc_type', 'date'])]
+
+    def __str__(self):
+        return f'{self.get_doc_type_display()} {self.number}'
+
+    @property
+    def is_warranty(self):
+        return self.doc_type == 'WARRANTY'
+
+    @property
+    def is_cancelled(self):
+        return self.status == 'CANCELLED'
+
+    @property
+    def search_text(self):
+        return ' '.join(filter(None, [self.number, self.customer_name, self.customer_phone, self.serial_no]))
+
+
+class ShopDocumentItem(models.Model):
+    document = models.ForeignKey(ShopDocument, on_delete=models.CASCADE, related_name='items')
+    product = models.ForeignKey(Product, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    product_name = models.CharField(max_length=300)
+    detail = models.CharField(max_length=300, blank=True, help_text='Second line: serial number etc.')
+    quantity = models.DecimalField(max_digits=10, decimal_places=2, default=1)
+    unit_price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    sort = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        db_table = 'shop_document_items'
+        ordering = ['sort', 'id']
+
+    def __str__(self):
+        return self.product_name

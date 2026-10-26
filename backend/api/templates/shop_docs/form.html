@@ -1,0 +1,345 @@
+{% extends base_template %}
+{% load humanize %}
+{% block title %}{{ doc.get_doc_type_display }} {{ doc.number }}{% endblock %}
+{% block page_title %}{{ doc.get_doc_type_display }}{% if not is_new %} {{ doc.number }}{% endif %}{% endblock %}
+
+{% block content %}
+<div class="container-fluid px-4 py-3">
+  <form method="post" id="docForm" autocomplete="off">
+    {% csrf_token %}
+    {% if source %}<input type="hidden" name="source" value="{{ source.pk }}">{% endif %}
+    <input type="hidden" name="then" id="thenField" value="">
+
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+      <div class="d-flex align-items-center gap-2">
+        <a href="{% url 'staff_shopdoc_list' %}" class="btn btn-sm btn-outline-secondary"><i class="bi bi-arrow-left me-1"></i>รายการเอกสาร</a>
+        {% if doc.is_cancelled %}<span class="badge text-bg-danger fs-6">ยกเลิกแล้ว</span>{% endif %}
+        {% if source %}<span class="small text-muted">สร้างจาก <a href="{% url 'staff_shopdoc_edit' source.pk %}">{{ source.number }}</a></span>{% endif %}
+      </div>
+      <div class="d-flex gap-2 flex-wrap">
+        {% if not doc.is_cancelled %}
+          <button type="submit" class="btn btn-sm btn-primary"><i class="bi bi-save me-1"></i>บันทึก</button>
+          <button type="submit" class="btn btn-sm btn-danger" onclick="document.getElementById('thenField').value='pdf'"><i class="bi bi-file-earmark-pdf me-1"></i>บันทึกและเปิด PDF</button>
+        {% endif %}
+        {% if not is_new %}
+          <a href="{% url 'staff_shopdoc_pdf' doc.pk %}" target="_blank" class="btn btn-sm btn-outline-danger"><i class="bi bi-printer me-1"></i>PDF</a>
+        {% endif %}
+      </div>
+    </div>
+
+    {% if form.non_field_errors or item_errors %}
+      <div class="alert alert-danger py-2">
+        {% for e in form.non_field_errors %}<div>{{ e }}</div>{% endfor %}
+        {% for e in item_errors %}<div>{{ e }}</div>{% endfor %}
+      </div>
+    {% endif %}
+
+    <fieldset {% if doc.is_cancelled %}disabled{% endif %}>
+    <div class="row g-3">
+      <div class="col-lg-8">
+        <div class="card shadow-sm mb-3">
+          <div class="card-body">
+            <div class="row g-2">
+              <div class="col-md-4">
+                <label class="form-label small mb-1">ร้าน</label>
+                {{ form.shop }}{{ form.shop.errors }}
+              </div>
+              <div class="col-md-4">
+                <label class="form-label small mb-1">วันที่</label>
+                {{ form.date }}{{ form.date.errors }}
+              </div>
+              <div class="col-md-4">
+                <label class="form-label small mb-1">เลขที่</label>
+                <input type="text" class="form-control" value="{% if is_new %}ออกให้อัตโนมัติเมื่อบันทึก{% else %}{{ doc.number }}{% endif %}" disabled>
+              </div>
+              <div class="col-md-6">
+                <label class="form-label small mb-1">นามลูกค้า</label>
+                {{ form.customer_name }}{{ form.customer_name.errors }}
+              </div>
+              <div class="col-md-6">
+                <label class="form-label small mb-1">โทร</label>
+                {{ form.customer_phone }}{{ form.customer_phone.errors }}
+              </div>
+              {% if not doc.is_warranty %}
+              <div class="col-md-8">
+                <label class="form-label small mb-1">ที่อยู่</label>
+                {{ form.customer_address }}{{ form.customer_address.errors }}
+              </div>
+              <div class="col-md-4">
+                <label class="form-label small mb-1">โอนชำระ</label>
+                {{ form.payment_note }}{{ form.payment_note.errors }}
+              </div>
+              {% endif %}
+            </div>
+          </div>
+        </div>
+
+        {% if doc.is_warranty %}
+        <div class="card shadow-sm mb-3">
+          <div class="card-header fw-semibold"><i class="bi bi-shield-check me-1"></i>รายละเอียดการรับประกัน</div>
+          <div class="card-body">
+            <div class="row g-2">
+              <div class="col-md-4">
+                <label class="form-label small mb-1">แบบหนังสือ</label>
+                {{ form.warranty_type }}{{ form.warranty_type.errors }}
+              </div>
+              <div class="col-md-8">
+                <label class="form-label small mb-1">รุ่นสินค้า</label>
+                {{ form.product_text }}{{ form.product_text.errors }}
+              </div>
+              <div class="col-md-4">
+                <label class="form-label small mb-1">Serial Number</label>
+                {{ form.serial_no }}{{ form.serial_no.errors }}
+              </div>
+              <div class="col-md-3">
+                <label class="form-label small mb-1">วันที่เปิดใช้งานจริง</label>
+                {{ form.activated_on }}{{ form.activated_on.errors }}
+              </div>
+              <div class="col-md-2">
+                <label class="form-label small mb-1">ระยะเวลา</label>
+                {{ form.warranty_months }}
+              </div>
+              <div class="col-md-3">
+                <label class="form-label small mb-1">วันสิ้นสุดที่ร้านรับรอง</label>
+                {{ form.warranty_until }}{{ form.warranty_until.errors }}
+              </div>
+              <div class="col-12">
+                <label class="form-label small mb-1">เหตุผล / ข้อความรับรอง <span class="text-muted">(เปลี่ยนแบบหนังสือแล้วระบบเติมให้ แก้ได้)</span></label>
+                {{ form.warranty_reason }}{{ form.warranty_reason.errors }}
+              </div>
+            </div>
+          </div>
+        </div>
+        {% else %}
+        <div class="card shadow-sm mb-3">
+          <div class="card-header d-flex justify-content-between align-items-center">
+            <span class="fw-semibold"><i class="bi bi-list-ul me-1"></i>รายการสินค้า</span>
+            <span class="small text-muted">เลือกชื่อสินค้าจากระบบ แล้วพิมพ์ S/N จำนวน ราคาเอง</span>
+          </div>
+          <div class="table-responsive">
+            <table class="table table-sm mb-0 align-middle" id="itemsTable">
+              <thead class="table-light small">
+                <tr><th style="width:3%">#</th><th style="width:47%">รายการ / บรรทัดรอง (S/N)</th><th style="width:12%" class="text-end">จำนวน</th><th style="width:16%" class="text-end">ราคาต่อหน่วย</th><th style="width:16%" class="text-end">จำนวนเงิน</th><th style="width:6%"></th></tr>
+              </thead>
+              <tbody id="itemsBody">
+                {% for it in items %}
+                <tr class="item-row">
+                  <td class="row-no text-muted small"></td>
+                  <td>
+                    <div class="position-relative">
+                      <input type="hidden" name="item_product" value="{{ it.product_id|default_if_none:'' }}">
+                      <input type="text" name="item_name" class="form-control form-control-sm product-input" value="{{ it.product_name }}" placeholder="พิมพ์ชื่อสินค้าเพื่อค้นหา" required>
+                      <div class="list-group position-absolute w-100 shadow product-menu d-none" style="z-index: 20; max-height: 240px; overflow: auto"></div>
+                    </div>
+                    <input type="text" name="item_detail" class="form-control form-control-sm mt-1" value="{{ it.detail }}" placeholder="S/N: ... (บรรทัดรอง ไม่บังคับ)">
+                  </td>
+                  <td><input type="number" name="item_qty" step="1" min="0.01" class="form-control form-control-sm text-end qty" value="{{ it.quantity|floatformat:'-2' }}"></td>
+                  <td><input type="number" name="item_price" step="0.01" min="0" class="form-control form-control-sm text-end price" value="{{ it.unit_price|floatformat:'-2' }}"></td>
+                  <td class="text-end amount fw-semibold"></td>
+                  <td class="text-end"><button type="button" class="btn btn-sm btn-outline-danger remove-row" title="ลบแถว"><i class="bi bi-x"></i></button></td>
+                </tr>
+                {% endfor %}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td colspan="2"><button type="button" class="btn btn-sm btn-outline-primary" id="addRow"><i class="bi bi-plus-lg me-1"></i>เพิ่มรายการ</button></td>
+                  <td colspan="2" class="text-end fw-semibold">จำนวนเงินรวมทั้งสิ้น</td>
+                  <td class="text-end fw-bold fs-6" id="grandTotal">0.00</td><td></td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+
+        <div class="card shadow-sm mb-3">
+          <div class="card-body">
+            <label class="form-label small mb-1">เงื่อนไขการรับประกัน <span class="text-muted">(พิมพ์ท้ายเอกสาร แก้ได้รายใบ)</span></label>
+            {{ form.terms }}
+          </div>
+        </div>
+        {% endif %}
+
+        <div class="card shadow-sm mb-3">
+          <div class="card-body">
+            <label class="form-label small mb-1">หมายเหตุภายใน <span class="text-muted">(ไม่พิมพ์ลงเอกสาร)</span></label>
+            {{ form.remark }}
+          </div>
+        </div>
+      </div>
+
+      <div class="col-lg-4">
+        {% if not is_new %}
+        <div class="card shadow-sm mb-3">
+          <div class="card-header fw-semibold"><i class="bi bi-clock-history me-1"></i>ประวัติเอกสาร</div>
+          <div class="card-body small">
+            <div class="mb-1"><span class="text-muted">ออกโดย</span> {{ doc.created_by.username|default:"-" }} · {{ doc.created_at|date:"d/m/Y H:i" }}</div>
+            {% if doc.updated_by %}<div class="mb-1"><span class="text-muted">แก้ไขล่าสุด</span> {{ doc.updated_by.username }} · {{ doc.updated_at|date:"d/m/Y H:i" }}</div>{% endif %}
+            <div class="mb-1"><span class="text-muted">พิมพ์</span> {% if doc.printed_at %}{{ doc.print_count }} ครั้ง ล่าสุด {{ doc.printed_by.username }} · {{ doc.printed_at|date:"d/m/Y H:i" }}{% else %}ยังไม่พิมพ์{% endif %}</div>
+            {% if doc.is_cancelled %}<div class="text-danger"><span class="text-muted">ยกเลิกโดย</span> {{ doc.cancelled_by.username }} · {{ doc.cancelled_at|date:"d/m/Y H:i" }}</div>{% endif %}
+            {% if derived %}
+              <div class="mt-2 text-muted">เอกสารที่ออกต่อจากใบนี้</div>
+              {% for d in derived %}<div><a href="{% url 'staff_shopdoc_edit' d.pk %}">{{ d.get_doc_type_display }} {{ d.number }}</a>{% if d.is_cancelled %} <span class="badge text-bg-danger">ยกเลิก</span>{% endif %}</div>{% endfor %}
+            {% endif %}
+          </div>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+    </fieldset>
+  </form>
+
+  {% if not is_new and not doc.is_cancelled %}
+  <div class="row g-3">
+    <div class="col-lg-8">
+      <div class="card shadow-sm border-0 bg-light">
+        <div class="card-body d-flex flex-wrap gap-2 align-items-center">
+          <span class="small text-muted me-2">ทำต่อจากใบนี้:</span>
+          {% if doc.doc_type == 'QUOTATION' %}
+            <form method="post" action="{% url 'staff_shopdoc_copy' doc.pk 'receipt' %}">{% csrf_token %}<button class="btn btn-sm btn-primary"><i class="bi bi-receipt me-1"></i>ออกใบเสร็จจากใบเสนอราคานี้</button></form>
+          {% endif %}
+          {% if doc.doc_type == 'RECEIPT' %}
+            <a href="{% url 'staff_shopdoc_new' 'warranty' %}?from={{ doc.pk }}" class="btn btn-sm btn-success"><i class="bi bi-shield-check me-1"></i>ออกหนังสือรับประกันจากใบเสร็จนี้</a>
+          {% endif %}
+          {% if not doc.is_warranty %}
+            <form method="post" action="{% url 'staff_shopdoc_copy' doc.pk doc.doc_type|lower %}">{% csrf_token %}<button class="btn btn-sm btn-outline-secondary"><i class="bi bi-files me-1"></i>คัดลอกเป็นใบใหม่</button></form>
+          {% endif %}
+          <form method="post" action="{% url 'staff_shopdoc_cancel' doc.pk %}" class="ms-auto" onsubmit="return confirm('ยกเลิกเอกสาร {{ doc.number }}? เอกสารจะยังอยู่ในรายการแต่ถูกขีดฆ่า')">{% csrf_token %}<button class="btn btn-sm btn-outline-danger"><i class="bi bi-x-circle me-1"></i>ยกเลิกเอกสาร</button></form>
+        </div>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+</div>
+
+<template id="rowTemplate">
+  <tr class="item-row">
+    <td class="row-no text-muted small"></td>
+    <td>
+      <div class="position-relative">
+        <input type="hidden" name="item_product" value="">
+        <input type="text" name="item_name" class="form-control form-control-sm product-input" placeholder="พิมพ์ชื่อสินค้าเพื่อค้นหา" required>
+        <div class="list-group position-absolute w-100 shadow product-menu d-none" style="z-index: 20; max-height: 240px; overflow: auto"></div>
+      </div>
+      <input type="text" name="item_detail" class="form-control form-control-sm mt-1" placeholder="S/N: ... (บรรทัดรอง ไม่บังคับ)">
+    </td>
+    <td><input type="number" name="item_qty" step="1" min="0.01" class="form-control form-control-sm text-end qty" value="1"></td>
+    <td><input type="number" name="item_price" step="0.01" min="0" class="form-control form-control-sm text-end price" value=""></td>
+    <td class="text-end amount fw-semibold"></td>
+    <td class="text-end"><button type="button" class="btn btn-sm btn-outline-danger remove-row" title="ลบแถว"><i class="bi bi-x"></i></button></td>
+  </tr>
+</template>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  const fmt = n => (Number(n) || 0).toLocaleString('th-TH', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  const body = document.getElementById('itemsBody');
+  const reasons = {{ reasons_json|safe }};
+  const shopTerms = {{ shop_terms_json|safe }};
+
+  // ----- Items (quotation / receipt) -----
+  if (body) {
+    const searchUrl = "{% url 'staff_shopdoc_products' %}";
+    function recalc() {
+      let total = 0;
+      body.querySelectorAll('.item-row').forEach((tr, i) => {
+        tr.querySelector('.row-no').textContent = i + 1;
+        const amt = (parseFloat(tr.querySelector('.qty').value) || 0) * (parseFloat(tr.querySelector('.price').value) || 0);
+        tr.querySelector('.amount').textContent = fmt(amt);
+        total += amt;
+      });
+      document.getElementById('grandTotal').textContent = fmt(total);
+    }
+    function addRow(focus) {
+      const tr = document.getElementById('rowTemplate').content.firstElementChild.cloneNode(true);
+      body.appendChild(tr);
+      recalc();
+      if (focus) tr.querySelector('.product-input').focus();
+      return tr;
+    }
+    let timer = null;
+    body.addEventListener('input', e => {
+      if (e.target.classList.contains('product-input')) {
+        const input = e.target, menu = input.nextElementSibling, hidden = input.previousElementSibling;
+        hidden.value = '';
+        clearTimeout(timer);
+        const q = input.value.trim();
+        if (q.length < 1) { menu.classList.add('d-none'); return; }
+        timer = setTimeout(async () => {
+          const r = await fetch(searchUrl + '?q=' + encodeURIComponent(q));
+          const data = await r.json();
+          menu.innerHTML = '';
+          if (!data.products.length) {
+            menu.innerHTML = '<div class="list-group-item small text-muted">ไม่พบสินค้าในระบบ กรุณาเพิ่มสินค้าในเมนูสินค้าก่อน</div>';
+          }
+          data.products.forEach(p => {
+            const a = document.createElement('button');
+            a.type = 'button';
+            a.className = 'list-group-item list-group-item-action small';
+            a.innerHTML = `<span class="text-muted me-2">${p.sku}</span>${p.name}${p.price ? ` <span class="float-end text-muted">${fmt(p.price)}</span>` : ''}`;
+            a.addEventListener('click', () => {
+              input.value = p.name; hidden.value = p.id;
+              const price = input.closest('tr').querySelector('.price');
+              if (!price.value && p.price) price.value = p.price;
+              menu.classList.add('d-none');
+              recalc();
+              input.closest('tr').querySelector('[name=item_detail]').focus();
+            });
+            menu.appendChild(a);
+          });
+          menu.classList.remove('d-none');
+        }, 200);
+      } else {
+        recalc();
+      }
+    });
+    document.addEventListener('click', e => {
+      if (!e.target.closest('.product-menu') && !e.target.classList.contains('product-input')) {
+        document.querySelectorAll('.product-menu').forEach(m => m.classList.add('d-none'));
+      }
+    });
+    body.addEventListener('click', e => {
+      const btn = e.target.closest('.remove-row');
+      if (btn) { btn.closest('tr').remove(); recalc(); }
+    });
+    document.getElementById('addRow').addEventListener('click', () => addRow(true));
+    if (!body.querySelector('.item-row')) addRow(false);
+    recalc();
+
+    // A new document takes the chosen shop's standard terms until the user edits them
+    const shopSel = document.getElementById('id_shop'), terms = document.getElementById('id_terms');
+    if (shopSel && terms && {{ is_new|yesno:'true,false' }}) {
+      let untouched = !terms.value || Object.values(shopTerms).includes(terms.value);
+      terms.addEventListener('input', () => { untouched = false; });
+      shopSel.addEventListener('change', () => { if (untouched) terms.value = shopTerms[shopSel.value] || ''; });
+    }
+  }
+
+  // ----- Warranty letter -----
+  const typeSel = document.getElementById('id_warranty_type');
+  if (typeSel) {
+    const reason = document.getElementById('id_warranty_reason');
+    typeSel.addEventListener('change', () => {
+      const known = Object.values(reasons).includes(reason.value.trim());
+      if (!reason.value.trim() || known || confirm('แทนที่ข้อความเหตุผลด้วยข้อความมาตรฐานของแบบนี้?')) reason.value = reasons[typeSel.value] || '';
+    });
+    const act = document.getElementById('id_activated_on'), months = document.getElementById('id_warranty_months'), until = document.getElementById('id_warranty_until');
+    function calc() {
+      if (!act.value || !months.value) return;
+      const d = new Date(act.value + 'T00:00:00');
+      const day = d.getDate();
+      d.setDate(1); d.setMonth(d.getMonth() + parseInt(months.value, 10));
+      const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+      d.setDate(Math.min(day, last));
+      until.value = d.toISOString().slice(0, 10);
+    }
+    act.addEventListener('change', calc);
+    months.addEventListener('change', calc);
+    if (!until.value) calc();
+  }
+
+  {% if open_pdf %}window.open("{% url 'staff_shopdoc_pdf' doc.pk %}", '_blank');{% endif %}
+})();
+</script>
+{% endblock %}

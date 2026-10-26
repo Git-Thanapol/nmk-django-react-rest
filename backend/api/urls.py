@@ -1,5 +1,5 @@
 from django.urls import path
-from . import views, views_bank_statement, views_staff, views_stock_match, views_tax_request
+from . import views, views_bank_statement, views_shop_docs, views_staff, views_stock_match, views_tax_request
 from django.contrib import admin
 from django.conf import settings
 from django.conf.urls.static import static
@@ -68,6 +68,18 @@ urlpatterns = [
     path('bank-statements/accounts/<int:pk>/files/', views_bank_statement.bank_account_files, name='bank_account_files'),
     path('bank-statements/files/<int:pk>/download/', views_bank_statement.bank_file_download, name='bank_file_download'),
     path('bank-statements/files/<int:pk>/delete/', views_bank_statement.bank_file_delete, name='bank_file_delete'),
+
+    # --- Shop-front documents (ticket #25): names start with staff_ so shop staff may use them ---
+    path('shop-docs/', views_shop_docs.shopdoc_list, name='staff_shopdoc_list'),
+    path('shop-docs/new/<slug:kind>/', views_shop_docs.shopdoc_new, name='staff_shopdoc_new'),
+    path('shop-docs/products/', views_shop_docs.shopdoc_products, name='staff_shopdoc_products'),
+    path('shop-docs/shops/', views_shop_docs.shop_list, name='staff_shopdoc_shops'),
+    path('shop-docs/shops/<int:pk>/', views_shop_docs.shop_edit, name='staff_shopdoc_shop_edit'),
+    path('shop-docs/shops/<int:pk>/<slug:kind>.png', views_shop_docs.shop_image, name='staff_shopdoc_shop_image'),
+    path('shop-docs/<int:pk>/', views_shop_docs.shopdoc_edit, name='staff_shopdoc_edit'),
+    path('shop-docs/<int:pk>/pdf/', views_shop_docs.shopdoc_pdf, name='staff_shopdoc_pdf'),
+    path('shop-docs/<int:pk>/cancel/', views_shop_docs.shopdoc_cancel, name='staff_shopdoc_cancel'),
+    path('shop-docs/<int:pk>/copy/<slug:kind>/', views_shop_docs.shopdoc_copy, name='staff_shopdoc_copy'),
 
     # --- Imports & Mapping ---
     path('import/platforms/', views.platform_import_view, name='platform_import'),
