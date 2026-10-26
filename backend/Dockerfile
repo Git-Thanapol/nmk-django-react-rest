@@ -18,6 +18,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     postgresql-client \
     && rm -rf /var/lib/apt/lists/*
 
+# LibreOffice renders the shop documents from the client's own Word/Excel templates (ticket #25).
+# Carlito is metric-compatible with Calibri (the Excel form); Sarabun is the letter's font.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libreoffice-writer \
+    libreoffice-calc \
+    fonts-crosextra-carlito \
+    && rm -rf /var/lib/apt/lists/*
+COPY docker/fonts/*.ttf /usr/share/fonts/truetype/sarabun/
+COPY docker/fonts/99-thai-aliases.conf /etc/fonts/conf.d/99-thai-aliases.conf
+RUN fc-cache -f
+
 # Install Python deps as a separate layer for caching
 COPY requirements.txt .
 # Build deps (pycairo etc.) are installed and removed in the same layer

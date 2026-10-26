@@ -128,6 +128,18 @@ def copy_document(src, doc_type, user):
 
 
 def render_pdf(request, doc):
+    """The client's own Word/Excel files filled in and printed by LibreOffice; the HTML layouts below are
+    only the fallback when LibreOffice is unavailable."""
+    import logging
+    from .utils_office import render_shop_xlsx, render_warranty_docx
+    try:
+        return render_warranty_docx(doc) if doc.is_warranty else render_shop_xlsx(doc)
+    except Exception as e:  # noqa: BLE001 - any failure falls back to the HTML layout, but is logged
+        logging.getLogger(__name__).exception('Office render failed for %s: %s', doc, e)
+    return render_html_pdf(request, doc)
+
+
+def render_html_pdf(request, doc):
     import weasyprint
     shop = doc.shop
     ctx = {
