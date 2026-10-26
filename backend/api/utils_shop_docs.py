@@ -74,6 +74,35 @@ def image_data_uri(field):
     return f'data:{mime};base64,{base64.b64encode(data).decode()}'
 
 
+def static_data_uri(name):
+    """A static image (letter icons) as a data URI, so the PDF needs no HTTP fetch."""
+    from django.contrib.staticfiles import finders
+    path = finders.find(name)
+    if not path:
+        return ''
+    with open(path, 'rb') as fh:
+        data = fh.read()
+    return f'data:{mimetypes.guess_type(path)[0] or "image/png"};base64,{base64.b64encode(data).decode()}'
+
+
+LINES_PER_PAGE = 8  # the item box is a fixed size on every page, like the old Excel form
+
+
+def paginate_items(items, per_page=LINES_PER_PAGE):
+    """Split items into pages of at most per_page printed lines (an item with a detail line takes two).
+    Each page is (items, filler_count); an item never splits across pages."""
+    pages, page, used = [], [], 0
+    for it in items:
+        need = 2 if it.detail else 1
+        if page and used + need > per_page:
+            pages.append((page, per_page - used))
+            page, used = [], 0
+        page.append(it)
+        used += need
+    pages.append((page, per_page - used))
+    return pages
+
+
 def recalc_total(doc):
     doc.total = sum((it.amount for it in doc.items.all()), Decimal('0'))
     return doc.total
@@ -110,11 +139,14 @@ def render_pdf(request, doc):
         ctx.update({
             'activated_text': thai_date(doc.activated_on),
             'until_text': thai_date(doc.warranty_until),
+            'divider': static_data_uri('shop_docs/divider.png'), 'alert': static_data_uri('shop_docs/alert.png'),
+            'contacts': [(static_data_uri(f'shop_docs/icon_{icon}.png'), text) for icon, text in shop.footer_contacts],
         })
         template = 'pdf/shop_warranty.html'
     else:
-        items = list(doc.items.all())
-        ctx.update({'items': items, 'filler': range(max(0, 8 - sum(2 if i.detail else 1 for i in items)))})
+        pages = paginate_items(list(doc.items.all()))
+        ctx.update({'pages': [{'items': its, 'filler': range(fill), 'last': i == len(pages) - 1}
+                              for i, (its, fill) in enumerate(pages)], 'page_count': len(pages)})
         template = 'pdf/shop_document.html'
     html = render_to_string(template, ctx)
     font_config, css = _font()

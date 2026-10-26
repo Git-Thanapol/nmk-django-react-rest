@@ -4,67 +4,88 @@
 <meta charset="UTF-8">
 <title>หนังสือรับรองการรับประกันสินค้า {{ doc.number }}</title>
 <style>
+  /* Reproduces the shop's Word letter: A4, margins 15/18/17 mm, Sarabun 11pt, 1.5 line spacing,
+     logo 25x20mm, divider images around a 20pt title, bordered detail box, grey notice strip,
+     two-column closing with the signature, 4 contact icons in the footer. */
   @page {
-    size: A4; margin: 14mm 18mm 16mm;
-    @bottom-center { content: "{{ shop.warranty_footer }}"; font-family: 'Sarabun'; font-size: 9px; color: #555; }
-    @bottom-right { content: "{{ doc.number }}"; font-family: 'Sarabun'; font-size: 7px; color: #aaa; }
+    size: A4; margin: 15mm 18mm 17mm;
+    @bottom-center { content: element(foot); width: 100%; }
+    @top-right { content: "{{ doc.number }}"; font-family: 'Sarabun'; font-size: 6px; color: #bbb; vertical-align: top; padding-top: 3mm; }
   }
-  body { font-family: 'Sarabun', sans-serif; font-size: 13px; color: #111; margin: 0; line-height: 1.6; }
-  .top { text-align: center; }
-  .logo { height: 30mm; }
-  h1 { font-size: 20px; text-align: center; margin: 4mm 0 1mm; letter-spacing: 0.5px; }
-  .divider { text-align: center; color: #333; font-size: 12px; margin-bottom: 4mm; }
-  .divider:before, .divider:after { content: "———————————"; margin: 0 6px; color: #777; }
-  p { margin: 0 0 3mm; text-indent: 12mm; }
-  .box { border: 0.8pt solid #333; border-radius: 3px; padding: 4mm 6mm; margin: 2mm 0 4mm; background: #fafafa; }
-  .box table { border-collapse: collapse; }
-  .box td { padding: 1px 4px; vertical-align: top; }
-  .box td.l { white-space: nowrap; font-weight: bold; }
-  .keep { display: table; width: 100%; border: 0.8pt solid #333; border-radius: 3px; margin: 4mm 0; }
-  .keep > div { display: table-cell; vertical-align: middle; padding: 3mm 4mm; }
-  .keep .ic { width: 12mm; text-align: center; font-size: 22px; font-weight: bold; }
-  .keep .ic span { display: inline-block; width: 9mm; height: 9mm; line-height: 9mm; border-radius: 50%; background: #111; color: #fff; }
-  .close { width: 100%; margin-top: 8mm; border-collapse: collapse; }
-  .close td { vertical-align: top; width: 50%; padding: 0 2mm; }
-  .sign { text-align: center; }
-  .sign img { max-height: 18mm; max-width: 55mm; display: block; margin: 2mm auto; }
+  body { font-family: 'Sarabun', sans-serif; font-size: 11pt; color: #000; margin: 0; line-height: 1.5; }
+  .logo { text-align: center; margin-bottom: 3.5mm; line-height: 0; }
+  .logo img { width: 25.4mm; height: 20.4mm; object-fit: contain; }
+  .divider { text-align: center; line-height: 0; }
+  .divider img { width: 45.5mm; height: 3.1mm; }
+  h1 { font-size: 20pt; font-weight: normal; text-align: center; margin: 1mm 0 1mm; line-height: 1.3; }
+  .dear { font-size: 12pt; }
+  .p1 { font-size: 10.5pt; margin: 0; }
+  .p2 { font-size: 11pt; margin: 0 0 3.5mm; }
+  .p3 { font-size: 10.5pt; margin: 0 0 5mm; }
+  .box { width: 174mm; margin: 0 auto; border: 0.6pt solid #404040; padding: 1mm 2mm; line-height: 1.15; }
+  .box div { height: 6.2mm; line-height: 6.2mm; white-space: nowrap; overflow: hidden; }
+  .space { height: 5.5mm; }
+  .keep { width: 174mm; margin: 0 -1.8mm 0 -1.8mm; border-collapse: collapse; background: #f2f2f2; }
+  .keep td { vertical-align: middle; padding: 1.5mm 2mm; }
+  .keep td.ic { width: 15.9mm; text-align: center; line-height: 0; }
+  .keep td.ic img { width: 10.6mm; height: 10.8mm; }
+  .keep td.tx { font-size: 10pt; line-height: 1.7; }
+  .close { width: 174mm; border-collapse: collapse; margin-top: 4.5mm; }
+  .close td { vertical-align: top; font-size: 10pt; }
+  .close td.l { width: 118mm; padding-top: 2mm; padding-right: 4mm; line-height: 1.5; }
+  .close td.r { width: 56mm; text-align: center; }
+  .close td.r .sig { line-height: 0; margin: 1mm 0; }
+  .close td.r img { width: 48mm; height: 10.8mm; object-fit: contain; }
+  .close td.r .blank { height: 10.8mm; }
+  .foot { position: running(foot); }
+  .foot table { width: 174mm; border-collapse: collapse; }
+  .foot td { width: 25%; text-align: center; font-size: 8pt; white-space: nowrap; }
+  .foot img { width: 5.3mm; height: 5.3mm; vertical-align: middle; margin-right: 2mm; }
   .cancel { position: fixed; top: 100mm; left: 0; right: 0; text-align: center; font-size: 60px; color: rgba(220,38,38,0.25); transform: rotate(-20deg); font-weight: bold; }
 </style>
 </head>
 <body>
 {% if doc.is_cancelled %}<div class="cancel">ยกเลิก / CANCELLED</div>{% endif %}
 
-<div class="top">{% if logo %}<img class="logo" src="{{ logo }}">{% endif %}</div>
-<h1>หนังสือรับรองการรับประกันสินค้า</h1>
-<div class="divider">◆</div>
+<div class="foot">
+  <table><tr>
+    {% for icon, text in contacts %}<td>{% if icon %}<img src="{{ icon }}">{% endif %}{{ text }}</td>{% endfor %}
+  </tr></table>
+</div>
 
-<div style="margin-bottom: 2mm">เรียน {{ doc.customer_name|default:"ลูกค้าผู้มีอุปการคุณ" }}</div>
-<p>ทางร้าน {{ shop.name }} ขอขอบพระคุณเป็นอย่างสูงที่ให้ความไว้วางใจเลือกซื้อสินค้ากับทางร้าน {{ doc.warranty_reason }}</p>
-<p>เพื่อสร้างความมั่นใจให้กับลูกค้า ทางร้านขอรับรองและรับประกันสิทธิ์การคุ้มครองสินค้าตามระยะเวลาที่ลูกค้าเปิดใช้งานจริง โดยมีรายละเอียดดังนี้</p>
+<div class="logo">{% if logo %}<img src="{{ logo }}">{% endif %}</div>
+<div class="divider">{% if divider %}<img src="{{ divider }}">{% endif %}</div>
+<h1>หนังสือรับรองการรับประกันสินค้า</h1>
+<div class="divider">{% if divider %}<img src="{{ divider }}">{% endif %}</div>
+
+<div class="dear">เรียน ลูกค้าผู้มีอุปการคุณ</div>
+<p class="p1">ทางร้าน {{ shop.letter_title }} ขอขอบพระคุณเป็นอย่างสูงที่ให้ความไว้วางใจเลือกซื้อสินค้ากับทางร้าน {{ doc.warranty_reason }}</p>
+<p class="p2">เพื่อสร้างความมั่นใจให้กับลูกค้า ทางร้านขอรับรองและรับประกันสิทธิ์การคุ้มครองสินค้าตามระยะเวลาที่ลูกค้าเปิดใช้งานจริง โดยมีรายละเอียดดังนี้</p>
 
 <div class="box">
-  <table>
-    <tr><td class="l">รุ่นสินค้า :</td><td>{{ doc.product_text }}</td></tr>
-    <tr><td class="l">Serial Number :</td><td>{{ doc.serial_no }}</td></tr>
-    <tr><td class="l">วันที่เปิดใช้งานจริง :</td><td>{{ activated_text }}</td></tr>
-    <tr><td class="l">วันสิ้นสุดการรับประกันที่ทางร้านรับรอง :</td><td>{{ until_text }}</td></tr>
-  </table>
+  <div>รุ่นสินค้า : {{ doc.product_text }}</div>
+  <div>Serial Number : &nbsp; {{ doc.serial_no }}</div>
+  <div>วันที่เปิดใช้งานจริง : &nbsp;{{ activated_text }}</div>
+  <div>วันสิ้นสุดการรับประกันที่ทางร้านรับรอง : &nbsp;{{ until_text }}</div>
 </div>
+<div class="space"></div>
 
-<p>ในกรณีที่สินค้าเกิดปัญหาจากความบกพร่องของตัวเครื่อง ภายใต้เงื่อนไขการรับประกันของศูนย์ผู้ผลิต และไม่ได้เกิดจากการตกหล่น กระแทก แตกหัก โดนน้ำ หรือความเสียหายจากการใช้งานของผู้ใช้ ทางร้านยินดีรับผิดชอบและดำเนินการดูแลสิทธิ์การรับประกันโดยศูนย์ผู้ผลิตให้ลูกค้าตลอดระยะเวลาที่ระบุไว้ในหนังสือฉบับนี้</p>
+<p class="p3">ในกรณีที่สินค้าเกิดปัญหาจากความบกพร่องของตัวเครื่อง ภายใต้เงื่อนไขการรับประกันของศูนย์ผู้ผลิตและไม่ได้เกิดจากการตกหล่น กระแทก แตกหัก โดนน้ำ หรือความเสียหายจากการใช้งานของผู้ใช้ทางร้านยินดีรับผิดชอบและดำเนินการดูแลสิทธิ์การรับประกันโดยศูนย์ผู้ผลิต ให้ลูกค้าตลอดระยะเวลาที่ระบุไว้ในหนังสือฉบับนี้</p>
 
-<div class="keep">
-  <div class="ic"><span>!</span></div>
-  <div>กรุณาเก็บหนังสือรับรองฉบับนี้ไว้เป็นหลักฐานประกอบการรับบริการ หากมีความจำเป็นต้องติดต่อเคลมหรือรับบริการกับทางร้าน</div>
-</div>
+<table class="keep">
+  <tr>
+    <td class="ic">{% if alert %}<img src="{{ alert }}">{% endif %}</td>
+    <td class="tx">กรุณาเก็บหนังสือรับรองฉบับนี้ไว้เป็นหลักฐานประกอบการรับบริการหากมีความจำเป็นต้องติดต่อเคลมหรือรับบริการกับทางร้าน</td>
+  </tr>
+</table>
 
 <table class="close">
   <tr>
-    <td>ขอขอบพระคุณที่ให้ความเข้าใจและไว้วางใจ {{ shop.name }} เสมอมา ทางร้านยินดีดูแลและให้บริการลูกค้าทุกท่านอย่างเต็มความสามารถ</td>
-    <td class="sign">
-      ขอแสดงความนับถือ
-      {% if signature %}<img src="{{ signature }}">{% else %}<div style="height: 18mm"></div>{% endif %}
-      {{ shop.name }}<br><span style="font-size: 11px; color: #555">วันที่ {{ date_text }}</span>
+    <td class="l">ขอขอบพระคุณที่ให้ความเข้าใจและไว้วางใจ {{ shop.letter_title }} เสมอมาทางร้านยินดีดูแลและให้บริการลูกค้าทุกท่านอย่างเต็มความสามารถ</td>
+    <td class="r">
+      <div>ขอแสดงความนับถือ</div>
+      <div class="sig">{% if signature %}<img src="{{ signature }}">{% else %}<div class="blank"></div>{% endif %}</div>
+      <div>{{ shop.letter_title }}</div>
     </td>
   </tr>
 </table>

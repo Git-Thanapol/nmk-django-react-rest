@@ -105,15 +105,19 @@ class WarrantyForm(forms.ModelForm):
 class ShopForm(forms.ModelForm):
     class Meta:
         model = Shop
-        fields = ['name', 'address', 'phone', 'email', 'logo', 'signature', 'warranty_terms', 'warranty_footer',
-                  'is_active']
+        fields = ['name', 'address', 'phone', 'email', 'logo', 'signature', 'warranty_terms', 'letter_name',
+                  'contact_phone', 'contact_line', 'contact_tiktok', 'contact_shop', 'is_active']
         widgets = {
             'name': forms.TextInput(attrs={'class': 'form-control'}),
             'address': forms.Textarea(attrs={'class': 'form-control', 'rows': 2}),
             'phone': forms.TextInput(attrs={'class': 'form-control'}),
             'email': forms.TextInput(attrs={'class': 'form-control'}),
             'warranty_terms': forms.Textarea(attrs={'class': 'form-control', 'rows': 5}),
-            'warranty_footer': forms.TextInput(attrs={'class': 'form-control'}),
+            'letter_name': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'เช่น Namkang Mobile'}),
+            'contact_phone': forms.TextInput(attrs={'class': 'form-control'}),
+            'contact_line': forms.TextInput(attrs={'class': 'form-control'}),
+            'contact_tiktok': forms.TextInput(attrs={'class': 'form-control'}),
+            'contact_shop': forms.TextInput(attrs={'class': 'form-control'}),
             'logo': forms.ClearableFileInput(attrs={'class': 'form-control', 'accept': 'image/*'}),
             'signature': forms.ClearableFileInput(attrs={'class': 'form-control', 'accept': 'image/*'}),
             'is_active': forms.CheckboxInput(attrs={'class': 'form-check-input'}),
@@ -147,9 +151,10 @@ def parse_items(post):
             continue
         qty = _dec(qtys[i] if i < len(qtys) else '1', '1')
         price = _dec(prices[i] if i < len(prices) else '0')
-        if qty is None or qty <= 0:
-            errors.append(f'แถวที่ {i + 1}: จำนวนไม่ถูกต้อง')
+        if qty is None or qty < 1 or qty != qty.to_integral_value():
+            errors.append(f'แถวที่ {i + 1}: จำนวนต้องเป็นจำนวนเต็มตั้งแต่ 1 ขึ้นไป')
             continue
+        qty = qty.to_integral_value()
         if price is None or price < 0:
             errors.append(f'แถวที่ {i + 1}: ราคาไม่ถูกต้อง')
             continue

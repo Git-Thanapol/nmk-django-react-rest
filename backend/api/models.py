@@ -1305,7 +1305,12 @@ class Shop(models.Model):
     signature = models.ImageField(upload_to=shop_image_path, storage=PrivateMediaStorage(), blank=True, null=True,
                                   verbose_name='ลายเซ็น')
     warranty_terms = models.TextField(blank=True, verbose_name='เงื่อนไขการรับประกัน (ท้ายใบเสร็จ)')
-    warranty_footer = models.CharField(max_length=300, blank=True, verbose_name='ช่องทางติดต่อท้ายหนังสือรับประกัน')
+    # Warranty letter: the shop name as written in the letter and the 4 footer contacts (phone, LINE, TikTok, store)
+    letter_name = models.CharField(max_length=100, blank=True, verbose_name='ชื่อร้านในหนังสือรับประกัน')
+    contact_phone = models.CharField(max_length=50, blank=True, verbose_name='โทร (ท้ายหนังสือ)')
+    contact_line = models.CharField(max_length=50, blank=True, verbose_name='LINE')
+    contact_tiktok = models.CharField(max_length=50, blank=True, verbose_name='TikTok')
+    contact_shop = models.CharField(max_length=50, blank=True, verbose_name='ชื่อร้านค้าออนไลน์')
     sort_order = models.PositiveIntegerField(default=0)
     is_active = models.BooleanField(default=True)
 
@@ -1315,6 +1320,16 @@ class Shop(models.Model):
 
     def __str__(self):
         return self.name
+
+    @property
+    def letter_title(self):
+        return self.letter_name or self.name
+
+    @property
+    def footer_contacts(self):
+        """(icon, text) pairs printed at the foot of the warranty letter; blank ones are skipped."""
+        return [(icon, v) for icon, v in (('phone', self.contact_phone), ('line', self.contact_line),
+                                          ('tiktok', self.contact_tiktok), ('shop', self.contact_shop)) if v]
 
 
 class ShopDocument(models.Model):

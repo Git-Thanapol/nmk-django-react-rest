@@ -90,6 +90,24 @@ class TestQuotationReceipt:
         it = ShopDocument.objects.get().items.get()
         assert it.product == product and it.product_name == product.name and it.amount == 100
 
+    def test_quantity_must_be_whole_number(self, admin_client, shop):
+        resp = _post_doc(admin_client, 'receipt', shop, **_items((None, 'A', '', '0.01', 10)))
+        assert resp.status_code == 200 and 'จำนวนเต็ม' in resp.content.decode() and not ShopDocument.objects.exists()
+        resp = _post_doc(admin_client, 'receipt', shop, **_items((None, 'A', '', '0', 10)))
+        assert resp.status_code == 200 and not ShopDocument.objects.exists()
+
+    def test_items_paginate_in_fixed_blocks(self):
+        from api.utils_shop_docs import paginate_items
+        from types import SimpleNamespace as N
+        items = [N(detail='x')] * 3 + [N(detail='')] * 3  # 6 + 3 = 9 lines > 8
+        pages = paginate_items(items, per_page=8)
+        assert [(len(p), fill) for p, fill in pages] == [(5, 0), (1, 7)]
+        assert paginate_items([], per_page=8) == [([], 8)]
+
+    def test_seeded_letter_contacts(self, shop):
+        assert shop.letter_title == 'Namkang Mobile'
+        assert [i for i, _ in shop.footer_contacts] == ['phone', 'line', 'tiktok', 'shop']
+
     def test_missing_items_rejected(self, admin_client, shop):
         resp = _post_doc(admin_client, 'receipt', shop, **_items())
         assert resp.status_code == 200
@@ -205,8 +223,10 @@ class TestListAndAccess:
 
     def test_shop_settings_save(self, admin_client, shop):
         data = {'name': 'Namkangmobile', 'address': shop.address, 'phone': '02', 'email': 'a@b.c',
-                'warranty_terms': 'ใหม่', 'warranty_footer': 'LINE @x', 'is_active': 'on'}
+                'warranty_terms': 'ใหม่', 'letter_name': 'Namkang Mobile', 'contact_phone': '09', 'contact_line': '@x',
+                'contact_tiktok': '', 'contact_shop': '', 'is_active': 'on'}
         resp = admin_client.post(reverse('staff_shopdoc_shop_edit', args=[shop.pk]), data)
         assert resp.status_code == 302
         shop.refresh_from_db()
         assert shop.phone == '02' and shop.warranty_terms == 'ใหม่'
+        assert shop.footer_contacts == [('phone', '09'), ('line', '@x')]

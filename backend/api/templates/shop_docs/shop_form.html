@@ -17,7 +17,13 @@
             <div class="col-md-5"><label class="form-label small mb-1">โทร</label>{{ form.phone }}{{ form.phone.errors }}</div>
             <div class="col-md-7"><label class="form-label small mb-1">อีเมล</label>{{ form.email }}{{ form.email.errors }}</div>
             <div class="col-12"><label class="form-label small mb-1">เงื่อนไขการรับประกัน (ท้ายใบเสนอราคา/ใบเสร็จ)</label>{{ form.warranty_terms }}{{ form.warranty_terms.errors }}</div>
-            <div class="col-12"><label class="form-label small mb-1">ช่องทางติดต่อท้ายหนังสือรับประกัน</label>{{ form.warranty_footer }}{{ form.warranty_footer.errors }}</div>
+            <div class="col-12 mt-3 fw-semibold small text-muted">หนังสือรับประกัน</div>
+            <div class="col-12"><label class="form-label small mb-1">ชื่อร้านที่พิมพ์ในหนังสือ <span class="text-muted">(เว้นว่าง = ใช้ชื่อร้าน)</span></label>{{ form.letter_name }}{{ form.letter_name.errors }}</div>
+            <div class="col-md-3"><label class="form-label small mb-1"><i class="bi bi-telephone me-1"></i>โทร</label>{{ form.contact_phone }}</div>
+            <div class="col-md-3"><label class="form-label small mb-1"><i class="bi bi-line me-1"></i>LINE</label>{{ form.contact_line }}</div>
+            <div class="col-md-3"><label class="form-label small mb-1"><i class="bi bi-tiktok me-1"></i>TikTok</label>{{ form.contact_tiktok }}</div>
+            <div class="col-md-3"><label class="form-label small mb-1"><i class="bi bi-bag me-1"></i>ร้านค้าออนไลน์</label>{{ form.contact_shop }}</div>
+            <div class="col-12 form-text">4 ช่องนี้พิมพ์เป็นไอคอนท้ายหนังสือรับประกัน ช่องที่เว้นว่างจะไม่พิมพ์</div>
           </div>
         </div>
         <div class="card-footer d-flex gap-2">
