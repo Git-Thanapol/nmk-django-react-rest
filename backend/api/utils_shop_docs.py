@@ -14,12 +14,13 @@ from .models import ShopDocument
 THAI_MONTH_NAMES = ['', 'มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
                     'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม']
 
+# Line breaks are where the shop's Word letters break the line (printed as-is in the PDF)
 WARRANTY_REASONS = {
     'GENERAL': 'เนื่องจากสินค้ารายการนี้ พบข้อมูลระยะเวลาประกันไม่ตรงกับที่แจ้งไว้ที่หน้าการขายสินค้า',
-    'SAMSUNG': 'เนื่องจากสินค้ารายการนี้ พบข้อมูลระยะเวลาการรับประกันที่แสดงในระบบของ Samsung '
+    'SAMSUNG': 'เนื่องจากสินค้ารายการนี้ พบข้อมูลระยะเวลาการรับประกันที่แสดงในระบบของ  Samsung\n'
                'ซึ่งไม่ตรงกับวันที่ลูกค้าเริ่มเปิดใช้งานจริง ทางร้านขอยืนยันว่าสินค้าดังกล่าวเป็นสินค้าเครื่องใหม่แท้จากศูนย์',
-    'APPLE': 'เนื่องจากสินค้ารายการนี้ พบข้อมูลระยะเวลาการรับประกันที่แสดงในระบบของ Apple '
-             'ซึ่งไม่ตรงกับวันที่ลูกค้าเริ่มเปิดใช้งานจริง ทางร้านขอยืนยันว่าสินค้าดังกล่าวเป็นสินค้าแท้จากศูนย์ '
+    'APPLE': 'เนื่องจากสินค้ารายการนี้พบข้อมูลระยะเวลาการรับประกันที่แสดงในระบบของ Apple\n'
+             'ซึ่งไม่ตรงกับวันที่ลูกค้าเริ่มเปิดใช้งานจริง ทางร้านขอยืนยันว่าสินค้าดังกล่าวเป็นสินค้าแท้จากศูนย์\n'
              'และก่อนส่งมอบให้ลูกค้า ทางร้านไม่มีการเปิดใช้งาน (Activate) หรือลงทะเบียนใช้งานมาก่อนแต่อย่างใด',
 }
 WARRANTY_PERIODS = [(1, '1 เดือน'), (3, '3 เดือน'), (6, '6 เดือน'), (12, '1 ปี'), (24, '2 ปี')]
@@ -85,7 +86,7 @@ def static_data_uri(name):
     return f'data:{mimetypes.guess_type(path)[0] or "image/png"};base64,{base64.b64encode(data).decode()}'
 
 
-LINES_PER_PAGE = 8  # the item box is a fixed size on every page, like the old Excel form
+LINES_PER_PAGE = 6  # half-A4 form: the item box holds 6 lines on every page
 
 
 def paginate_items(items, per_page=LINES_PER_PAGE):
@@ -155,14 +156,17 @@ def render_pdf(request, doc):
 
 
 def _font():
-    """Sarabun from the local static files, so the PDF never depends on an HTTP fetch of the font.
+    """Sarabun and TH Sarabun New from the local static files, so the PDF never depends on an HTTP fetch.
 
     The FontConfiguration must be shared between the CSS and write_pdf, or WeasyPrint ignores the @font-face.
     """
     import weasyprint
     from django.contrib.staticfiles import finders
     from weasyprint.text.fonts import FontConfiguration
-    path = finders.find('fonts/Sarabun-Regular.ttf')
+    faces = [('Sarabun', 'normal', 'fonts/Sarabun-Regular.ttf'),
+             ('TH Sarabun New', 'normal', 'fonts/THSarabunNew.ttf'),
+             ('TH Sarabun New', 'bold', 'fonts/THSarabunNew-Bold.ttf')]
+    css = ''.join(f"@font-face {{ font-family: '{fam}'; font-weight: {w}; src: url('file://{finders.find(name)}'); }}"
+                  for fam, w, name in faces)
     fc = FontConfiguration()
-    css = weasyprint.CSS(string=f"@font-face {{ font-family: 'Sarabun'; src: url('file://{path}'); }}", font_config=fc)
-    return fc, css
+    return fc, weasyprint.CSS(string=css, font_config=fc)
