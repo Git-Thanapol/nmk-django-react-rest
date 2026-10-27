@@ -242,6 +242,10 @@ class TestListAndAccess:
         assert admin_client.get(reverse('staff_shopdoc_shops')).status_code == 200
         img = admin_client.get(reverse('staff_shopdoc_shop_image', args=[shop.pk, 'logo']))
         assert img.status_code == 200 and b''.join(img.streaming_content) == png
+        assert admin_client.get(reverse('staff_shopdoc_shop_image', args=[shop.pk, 'letter_signature'])).status_code == 404
+        shop.letter_signature.save('w.png', ContentFile(png))
+        assert admin_client.get(reverse('staff_shopdoc_shop_image', args=[shop.pk, 'letter_signature'])).status_code == 200
+        assert admin_client.get(reverse('staff_shopdoc_shop_image', args=[shop.pk, 'pk'])).status_code == 404
         pdf = admin_client.get(reverse('staff_shopdoc_pdf', args=[_make_receipt(admin_client, shop).pk]))
         assert pdf.content[:4] == b'%PDF'
 

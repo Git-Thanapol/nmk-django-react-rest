@@ -105,7 +105,7 @@ class WarrantyForm(forms.ModelForm):
 class ShopForm(forms.ModelForm):
     class Meta:
         model = Shop
-        fields = ['name', 'address', 'phone', 'email', 'logo', 'signature', 'warranty_terms', 'letter_name',
+        fields = ['name', 'address', 'phone', 'email', 'logo', 'signature', 'letter_signature', 'warranty_terms', 'letter_name',
                   'contact_phone', 'contact_line', 'contact_tiktok', 'contact_shop', 'is_active']
         widgets = {
             'name': forms.TextInput(attrs={'class': 'form-control'}),
@@ -121,6 +121,7 @@ class ShopForm(forms.ModelForm):
             # Plain FileInput: the clearable widget asks the private storage for a URL and crashes
             'logo': forms.FileInput(attrs={'class': 'form-control', 'accept': 'image/*'}),
             'signature': forms.FileInput(attrs={'class': 'form-control', 'accept': 'image/*'}),
+            'letter_signature': forms.FileInput(attrs={'class': 'form-control', 'accept': 'image/*'}),
             'is_active': forms.CheckboxInput(attrs={'class': 'form-check-input'}),
         }
 
@@ -400,7 +401,7 @@ def shop_edit(request, pk):
 @staff_portal_required
 def shop_image(request, pk, kind):
     shop = get_object_or_404(Shop, pk=pk)
-    field = shop.logo if kind == 'logo' else shop.signature if kind == 'signature' else None
+    field = getattr(shop, kind, None) if kind in ('logo', 'signature', 'letter_signature') else None
     if not field:
         raise Http404
     return FileResponse(field.open('rb'), content_type='image/png')

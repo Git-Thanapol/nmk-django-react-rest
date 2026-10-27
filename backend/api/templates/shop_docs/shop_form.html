@@ -38,15 +38,23 @@
         <div class="card-body text-center">
           {% if shop.logo %}<img src="{% url 'staff_shopdoc_shop_image' shop.pk 'logo' %}" alt="" class="mb-2" style="max-height: 120px; max-width: 100%">{% endif %}
           {{ form.logo }}{{ form.logo.errors }}
-          <div class="form-text">PNG พื้นโปร่ง จะพิมพ์มุมซ้ายบนของเอกสาร</div>
+          <div class="form-text">PNG พื้นโปร่ง จะพิมพ์กึ่งกลางด้านบนของเอกสาร</div>
         </div>
       </div>
-      <div class="card shadow-sm">
-        <div class="card-header fw-semibold">ลายเซ็น (ผู้รับเงิน / ท้ายหนังสือรับประกัน)</div>
+      <div class="card shadow-sm mb-3">
+        <div class="card-header fw-semibold">ลายเซ็นผู้รับเงิน (ใบเสนอราคา / ใบเสร็จ)</div>
         <div class="card-body text-center">
           {% if shop.signature %}<img src="{% url 'staff_shopdoc_shop_image' shop.pk 'signature' %}" alt="" class="mb-2" style="max-height: 70px; max-width: 100%">{% endif %}
           {{ form.signature }}{{ form.signature.errors }}
           <div class="form-text">ถ้าไม่ใส่ จะเว้นช่องว่างให้เซ็นสด</div>
+        </div>
+      </div>
+      <div class="card shadow-sm">
+        <div class="card-header fw-semibold">ลายเซ็นท้ายหนังสือรับประกัน</div>
+        <div class="card-body text-center">
+          {% if shop.letter_signature %}<img src="{% url 'staff_shopdoc_shop_image' shop.pk 'letter_signature' %}" alt="" class="mb-2" style="max-height: 70px; max-width: 100%">{% endif %}
+          {{ form.letter_signature }}{{ form.letter_signature.errors }}
+          <div class="form-text">ถ้าไม่ใส่ จะใช้ลายเซ็นตัวเขียน "Namkang Mobile" ที่อยู่ในไฟล์ Word ต้นฉบับ</div>
         </div>
       </div>
     </div>

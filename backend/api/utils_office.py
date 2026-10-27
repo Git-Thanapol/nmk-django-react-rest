@@ -169,6 +169,17 @@ def _docx_image_targets(rels_xml, document_xml):
     return logo, sig, inline_ids
 
 
+def _letter_media(shop, logo_name, sig_name):
+    """Media files to swap in the letter: the shop's logo, and its letter signature only when one is set
+    (the client wants the handwritten-script signature inside the Word file otherwise)."""
+    media = {}
+    if logo_name:
+        media[f'word/media/{logo_name}'] = fit_png(_field_bytes(shop.logo), 25.4 / 20.4)
+    if sig_name and shop.letter_signature:
+        media[f'word/media/{sig_name}'] = fit_png(_field_bytes(shop.letter_signature), 48.0 / 10.8)
+    return media
+
+
 def render_warranty_docx(doc):
     """Fill the client's letter for this warranty document and print it to PDF."""
     from .utils_shop_docs import thai_date
@@ -201,11 +212,7 @@ def render_warranty_docx(doc):
     if inline_ids:
         document = _scale_extents(document, inline_ids[0], LOGO_SCALE)
 
-    replace = {'word/document.xml': document.encode('utf-8')}
-    if logo_name:
-        replace[f'word/media/{logo_name}'] = fit_png(_field_bytes(shop.logo), 25.4 / 20.4)
-    if sig_name:
-        replace[f'word/media/{sig_name}'] = fit_png(_field_bytes(shop.signature), 48.0 / 10.8)
+    replace = {'word/document.xml': document.encode('utf-8'), **_letter_media(shop, logo_name, sig_name)}
 
     if footer_name:
         contacts = dict(shop.footer_contacts)

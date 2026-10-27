@@ -1304,6 +1304,9 @@ class Shop(models.Model):
     logo = models.ImageField(upload_to=shop_image_path, storage=PrivateMediaStorage(), blank=True, null=True)
     signature = models.ImageField(upload_to=shop_image_path, storage=PrivateMediaStorage(), blank=True, null=True,
                                   verbose_name='ลายเซ็น')
+    # Blank = the letter keeps the signature picture that is inside the shop's Word file
+    letter_signature = models.ImageField(upload_to=shop_image_path, storage=PrivateMediaStorage(), blank=True, null=True,
+                                         verbose_name='ลายเซ็นหนังสือรับประกัน')
     warranty_terms = models.TextField(blank=True, verbose_name='เงื่อนไขการรับประกัน (ท้ายใบเสร็จ)')
     # Warranty letter: the shop name as written in the letter and the 4 footer contacts (phone, LINE, TikTok, store)
     letter_name = models.CharField(max_length=100, blank=True, verbose_name='ชื่อร้านในหนังสือรับประกัน')

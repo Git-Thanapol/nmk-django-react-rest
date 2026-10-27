@@ -7,8 +7,8 @@ import pytest
 from django.core.files.base import ContentFile
 
 from api.models import Shop, ShopDocument
-from api.utils_office import (LETTER_FOOTER, TEMPLATE_DIR, _replace_footer_contact, _set_paragraph_text, fit_png,
-                              render_warranty_docx)
+from api.utils_office import (LETTER_FOOTER, TEMPLATE_DIR, _letter_media, _replace_footer_contact, _set_paragraph_text,
+                              fit_png, render_warranty_docx)
 
 PNG = (b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89'
        b'\x00\x00\x00\nIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82')
@@ -56,6 +56,16 @@ def shop_with_images(db, settings, tmp_path):
     shop.logo.save('l.png', ContentFile(PNG))
     shop.signature.save('s.png', ContentFile(PNG))
     return shop
+
+
+@pytest.mark.django_db
+def test_letter_keeps_word_signature_unless_one_is_set(shop_with_images):
+    media = _letter_media(shop_with_images, 'image1.png', 'image4.png')
+    assert list(media) == ['word/media/image1.png']           # the receipt signature is not used on the letter
+    shop_with_images.letter_signature.save('ls.png', ContentFile(PNG))
+    media = _letter_media(shop_with_images, 'image1.png', 'image4.png')
+    assert sorted(media) == ['word/media/image1.png', 'word/media/image4.png']
+    assert media['word/media/image4.png'][:4] == b'\x89PNG'
 
 
 @needs_soffice
