@@ -36,6 +36,7 @@
   .items th .en { display: block; font-size: 7px; font-weight: normal; color: #dfe6f5; }
   .items td { border: 0.6pt solid #444; padding: 0 3px; height: 9mm; font-size: 11px; vertical-align: top; overflow: hidden; }
   .items td .n { display: block; height: 4.8mm; line-height: 4.8mm; white-space: nowrap; overflow: hidden; }
+  .items td .n.name { font-size: 10.5px; letter-spacing: -0.1px; }
   .items td .d { display: block; height: 4mm; line-height: 4mm; font-size: 9.5px; color: #444; white-space: nowrap; overflow: hidden; }
   .items tfoot td { height: 6.5mm; line-height: 6.5mm; font-weight: bold; background: #eef2fa; vertical-align: middle; }
   .c { text-align: center; } .r { text-align: right; }
@@ -84,7 +85,7 @@
   </table>
 
   <table class="items">
-    <colgroup><col style="width: 10mm"><col><col style="width: 13mm"><col style="width: 22mm"><col style="width: 24mm"></colgroup>
+    <colgroup><col style="width: 8mm"><col><col style="width: 11mm"><col style="width: 20mm"><col style="width: 22mm"></colgroup>
     <thead>
       <tr>
         <th>ลำดับ<span class="en">ITEM NO.</span></th>
@@ -98,7 +99,7 @@
       {% for it in pg.items %}
       <tr>
         <td class="c"><span class="n">{{ it.sort|add:1 }}</span></td>
-        <td><span class="n">{{ it.product_name }}</span><span class="d">{{ it.detail }}</span></td>
+        <td><span class="n name">{{ it.product_name }}</span><span class="d">{{ it.detail }}</span></td>
         <td class="c"><span class="n">{{ it.quantity|floatformat:"0"|intcomma }}</span></td>
         <td class="r"><span class="n">{{ it.unit_price|floatformat:2|intcomma }}</span></td>
         <td class="r"><span class="n">{{ it.amount|floatformat:2|intcomma }}</span></td>
