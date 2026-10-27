@@ -327,7 +327,7 @@ def _posted_rows(post):
 
 @staff_portal_required
 def shopdoc_pdf(request, pk):
-    doc = get_object_or_404(ShopDocument.objects.select_related('shop'), pk=pk)
+    doc = get_object_or_404(ShopDocument.objects.select_related('shop', 'created_by'), pk=pk)
     pdf = render_pdf(request, doc)
     doc.printed_by = request.user
     doc.printed_at = timezone.now()

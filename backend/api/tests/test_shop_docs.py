@@ -103,11 +103,16 @@ class TestQuotationReceipt:
 
     def test_items_paginate_in_fixed_blocks(self):
         from api.utils_shop_docs import paginate_items
+        pages = paginate_items(list(range(8)), per_page=6)   # 8 items → 6 + 2, second page padded to 6 rows
+        assert [(len(p), fill) for p, fill in pages] == [(6, 0), (2, 4)]
+        assert paginate_items([], per_page=6) == [([], 6)]
+
+    def test_issuer_name_prefers_full_name(self):
+        from api.utils_shop_docs import issuer_name
         from types import SimpleNamespace as N
-        items = [N(detail='x')] * 3 + [N(detail='')] * 3  # 6 + 3 = 9 lines > 8
-        pages = paginate_items(items, per_page=8)
-        assert [(len(p), fill) for p, fill in pages] == [(5, 0), (1, 7)]
-        assert paginate_items([], per_page=8) == [([], 8)]
+        assert issuer_name(N(get_full_name=lambda: 'สมชาย ใจดี', get_username=lambda: 'som')) == 'สมชาย ใจดี'
+        assert issuer_name(N(get_full_name=lambda: ' ', get_username=lambda: 'som')) == 'som'
+        assert issuer_name(None) == ''
 
     def test_seeded_letter_contacts(self, shop):
         assert shop.letter_title == 'Namkang Mobile'

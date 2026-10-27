@@ -86,22 +86,14 @@ def static_data_uri(name):
     return f'data:{mimetypes.guess_type(path)[0] or "image/png"};base64,{base64.b64encode(data).decode()}'
 
 
-LINES_PER_PAGE = 6  # half-A4 form: the item box holds 6 lines on every page
+ITEMS_PER_PAGE = 6  # half-A4 form: the item table has 6 fixed rows on every page (S/N sits inside the row)
 
 
-def paginate_items(items, per_page=LINES_PER_PAGE):
-    """Split items into pages of at most per_page printed lines (an item with a detail line takes two).
-    Each page is (items, filler_count); an item never splits across pages."""
-    pages, page, used = [], [], 0
-    for it in items:
-        need = 2 if it.detail else 1
-        if page and used + need > per_page:
-            pages.append((page, per_page - used))
-            page, used = [], 0
-        page.append(it)
-        used += need
-    pages.append((page, per_page - used))
-    return pages
+def paginate_items(items, per_page=ITEMS_PER_PAGE):
+    """Split items into pages of per_page rows. Each page is (items, filler_count) so the table keeps its size."""
+    items = list(items)
+    pages = [items[i:i + per_page] for i in range(0, len(items), per_page)] or [[]]
+    return [(page, per_page - len(page)) for page in pages]
 
 
 def recalc_total(doc):
@@ -128,15 +120,23 @@ def copy_document(src, doc_type, user):
 
 
 def render_pdf(request, doc):
-    """The client's own Word/Excel files filled in and printed by LibreOffice; the HTML layouts below are
-    only the fallback when LibreOffice is unavailable."""
-    import logging
-    from .utils_office import render_shop_xlsx, render_warranty_docx
-    try:
-        return render_warranty_docx(doc) if doc.is_warranty else render_shop_xlsx(doc)
-    except Exception as e:  # noqa: BLE001 - any failure falls back to the HTML layout, but is logged
-        logging.getLogger(__name__).exception('Office render failed for %s: %s', doc, e)
+    """Warranty letter: the client's own Word file filled in and printed by LibreOffice (the HTML letter is
+    only the fallback when LibreOffice fails). Quotation / receipt: the A5 HTML form the client specified."""
+    if doc.is_warranty:
+        import logging
+        from .utils_office import render_warranty_docx
+        try:
+            return render_warranty_docx(doc)
+        except Exception as e:  # noqa: BLE001 - any failure falls back to the HTML layout, but is logged
+            logging.getLogger(__name__).exception('Office render failed for %s: %s', doc, e)
     return render_html_pdf(request, doc)
+
+
+def issuer_name(user):
+    """The person who issued the document, as printed under the shop's signature."""
+    if not user:
+        return ''
+    return user.get_full_name().strip() or user.get_username()
 
 
 def render_html_pdf(request, doc):
@@ -146,6 +146,7 @@ def render_html_pdf(request, doc):
         'doc': doc, 'shop': shop,
         'logo': image_data_uri(shop.logo), 'signature': image_data_uri(shop.signature),
         'date_text': thai_date(doc.date, short=True),
+        'issuer': issuer_name(doc.created_by),
         'printed': timezone.localtime().strftime('%d/%m/%Y %H:%M'),
     }
     if doc.is_warranty:
@@ -176,6 +177,7 @@ def _font():
     from django.contrib.staticfiles import finders
     from weasyprint.text.fonts import FontConfiguration
     faces = [('Sarabun', 'normal', 'fonts/Sarabun-Regular.ttf'),
+             ('Sarabun', 'bold', 'fonts/Sarabun-Bold.ttf'),
              ('TH Sarabun New', 'normal', 'fonts/THSarabunNew.ttf'),
              ('TH Sarabun New', 'bold', 'fonts/THSarabunNew-Bold.ttf')]
     css = ''.join(f"@font-face {{ font-family: '{fam}'; font-weight: {w}; src: url('file://{finders.find(name)}'); }}"
