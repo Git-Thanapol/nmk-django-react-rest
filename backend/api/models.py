@@ -527,6 +527,9 @@ class InvoiceItem(models.Model):
                 except InvoiceItem.DoesNotExist:
                     old_qty = 0
                 available += old_qty
+            # Converting an earlier document of the same sale: the units it holds in this batch are handed
+            # over to the new document, so they count as available (set by the view as {batch id: qty}).
+            available += (getattr(self, 'stock_credit', None) or {}).get(self.purchase_item_id, 0)
 
             if self.quantity > available:
                 raise ValidationError(

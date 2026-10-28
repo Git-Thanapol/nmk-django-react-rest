@@ -1108,13 +1108,38 @@ def _check_deposit_lines(invoice, items):
             raise Exception(f"ยอดหักมัดจำต้องติดลบ และไม่เกิน {dep.grand_total:,.2f} บาท (ใบ {dep.invoice_number})")
 
 
-def _widen_batch_choices(formset, batch_ids):
-    """Let rows keep batches this sale already holds, even when they show 0 left."""
+def _held_quantities(doc):
+    """{batch id: units} this document has taken out of stock."""
+    held = {}
+    for batch_id, qty in doc.invoice_items.exclude(purchase_item=None).values_list('purchase_item_id', 'quantity'):
+        held[batch_id] = held.get(batch_id, 0) + (qty or 0)
+    return held
+
+
+def _widen_batch_choices(formset, batch_ids, held_qty=None):
+    """Let rows keep batches this sale already holds, even when they show 0 left, and (on a conversion)
+    count the units the earlier document holds as available to the rows."""
     if not batch_ids:
         return
     qs = PurchaseItem.objects.filter(Q(remaining_quantity__gt=0) | Q(pk__in=batch_ids))
     for f in formset.forms:
         f.fields['purchase_item'].queryset = qs
+        if held_qty:
+            f.instance.stock_credit = held_qty
+
+
+def _first_form_error(form, formset):
+    """' — <field>: <message>' for the first validation error, so the user learns what to fix."""
+    for label, errors in form.errors.items():
+        name = form.fields[label].label if label in form.fields else label
+        return f" — {name}: {errors[0]}"
+    for i, errors in enumerate(formset.errors):
+        for label, msgs in errors.items():
+            name = 'รายการที่ %d' % (i + 1) + ('' if label == '__all__' else f' ({label})')
+            return f" — {name}: {msgs[0]}"
+    for msg in formset.non_form_errors():
+        return f" — {msg}"
+    return ''
 
 
 @login_required
@@ -1146,16 +1171,18 @@ def invoice_view(request, pk=None):
                 return redirect('invoice_edit', pk=source.pk)
 
     held_batches = []
+    held_qty = {}   # batch id → units the source document holds, credited to the new document's rows
     if is_editing:
         held_batches = list(invoice_instance.invoice_items.exclude(purchase_item=None).values_list('purchase_item_id', flat=True))
     elif source and _sale_base(source):
-        held_batches = list(_sale_base(source).invoice_items.exclude(purchase_item=None).values_list('purchase_item_id', flat=True))
+        held_qty = _held_quantities(_sale_base(source))
+        held_batches = list(held_qty)
 
     # 2. Handle Form Submission
     if request.method == 'POST':
         form = InvoiceForm(request.POST, instance=invoice_instance)
         formset = InvoiceItemFormSet(request.POST, instance=invoice_instance)
-        _widen_batch_choices(formset, held_batches)
+        _widen_batch_choices(formset, held_batches, held_qty)
 
         if form.is_valid() and formset.is_valid():
             try:
@@ -1297,7 +1324,7 @@ def invoice_view(request, pk=None):
             except Exception as e:
                 messages.error(request, f"เกิดข้อผิดพลาด: {str(e)}")
         else:
-            messages.error(request, "กรุณาตรวจสอบข้อมูลในฟอร์ม")
+            messages.error(request, "กรุณาตรวจสอบข้อมูลในฟอร์ม" + _first_form_error(form, formset))
 
     # 3. Handle GET Request
     elif source:

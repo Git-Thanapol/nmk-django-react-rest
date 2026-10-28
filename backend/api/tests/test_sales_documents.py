@@ -67,6 +67,28 @@ class TestChain:
         # Cut once for the whole sale
         assert _stock(batch) == 7 and batch.product.current_stock == 7
 
+    def test_conversion_when_quotation_holds_the_whole_batch(self, auth_client, company, batch):
+        """QT1.SMN.691027: the quotation took the batch's last units, so the conversion page (which posts the
+        same batch) must not be refused for 'not enough stock' — the sale already owns those units."""
+        auth_client.post('/invoices/', _doc(company, 'QUOTATION', 'SO001', [_ap4(batch, qty=10)]))
+        quote = Invoice.objects.get(doc_type='QUOTATION')
+        assert _stock(batch) == 0
+        data = _doc(company, 'BILLING', 'BL001', [_ap4(batch, qty=10)], source_id=quote.pk)
+        data['invoice_items-0-purchase_item'] = str(batch.pk)      # prefilled by the conversion page
+        resp = auth_client.post('/invoices/', data)
+        assert resp.status_code == 302, resp.context['formset'].errors
+        quote.refresh_from_db()
+        billing = Invoice.objects.get(doc_type='BILLING')
+        assert quote.status == 'CONVERTED' and billing.source == quote
+        assert _stock(batch) == 0 and billing.invoice_items.get().purchase_item == batch
+
+    def test_conversion_with_auto_batch_when_quotation_holds_the_whole_batch(self, auth_client, company, batch):
+        auth_client.post('/invoices/', _doc(company, 'QUOTATION', 'SO001', [_ap4(batch, qty=10)]))
+        quote = Invoice.objects.get(doc_type='QUOTATION')
+        resp = auth_client.post('/invoices/', _doc(company, 'BILLING', 'BL001', [_ap4(batch, qty=10)], source_id=quote.pk))
+        assert resp.status_code == 302
+        assert Invoice.objects.get(doc_type='BILLING').invoice_items.get().purchase_item == batch and _stock(batch) == 0
+
     def test_converted_document_is_locked(self, auth_client, company, batch):
         auth_client.post('/invoices/', _doc(company, 'QUOTATION', 'SO001', [_ap4(batch)]))
         quote = Invoice.objects.get()
