@@ -1085,7 +1085,7 @@ def _conversion_initial(source, target_type):
 def _take_over_stock(source):
     """The new document now holds the sale's stock: release it from the earlier one."""
     base = _sale_base(source)
-    if base and base.doc_type not in Invoice.TAX_DOC_TYPES and base.status not in Invoice.STOCK_RELEASED_STATUSES:
+    if base and base.doc_type in Invoice.CONVERTIBLE_DOC_TYPES and base.status not in Invoice.STOCK_RELEASED_STATUSES:
         _restore_invoice_stock(base)
         Invoice.objects.filter(pk=base.pk).update(status='CONVERTED')
 

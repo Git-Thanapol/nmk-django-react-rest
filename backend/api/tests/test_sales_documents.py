@@ -186,11 +186,13 @@ def _report(auth_client, company, report_type):
 
 class TestSalesTaxReport:
     def test_only_tax_documents_are_reported(self, auth_client, company, batch):
-        for t, n in [('QUOTATION', 'Q1'), ('BILLING', 'B1'), ('DELIVERY', 'D1'), ('ABBREVIATED', 'A1')]:
+        """Ticket #28: only full tax invoices (deposit / receipt) and credit notes; quotations, billing notes,
+        delivery notes and abbreviated receipts stay out."""
+        for t, n in [('QUOTATION', 'Q1'), ('BILLING', 'B1'), ('DELIVERY', 'D1'), ('ABBREVIATED', 'A1'), ('RECEIPT', 'R1')]:
             auth_client.post('/invoices/', _doc(company, t, n, [_ap4(batch, 1)]))
         Invoice.objects.update(status='BILLED')
         ws = _report(auth_client, company, 'sales_tax')
-        assert ws['C7'].value == 'A1' and ws['C8'].value is None
+        assert ws['C7'].value == 'R1' and ws['C8'].value is None
 
 
 class TestSalesCreditNote:

@@ -45,7 +45,8 @@ def match_request(req):
     if req.status not in TaxInvoiceRequest.OPEN_STATUSES:
         return 0
     invoices = list(
-        Invoice.objects.filter(platform_order_id=req.order_id.strip(), doc_type__in=Invoice.TAX_DOC_TYPES)
+        # Any receipt of the order, including an abbreviated one (not in the sales tax report since ticket #28)
+        Invoice.objects.filter(platform_order_id=req.order_id.strip(), doc_type__in=Invoice.TAX_DOC_TYPES + ('ABBREVIATED',))
         .exclude(status__in=Invoice.STOCK_RELEASED_STATUSES)
         .select_related('company', 'vendor')
     )

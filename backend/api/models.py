@@ -374,8 +374,9 @@ class Invoice(models.Model):
         ('RECEIPT', 'ใบเสร็จรับเงิน / ใบกำกับภาษี'),
         ('ABBREVIATED', 'ใบเสร็จรับเงิน / ใบกำกับภาษีอย่างย่อ'),
     ]
-    # Shown in the sales tax report; the others only move stock
-    TAX_DOC_TYPES = ('DEPOSIT', 'RECEIPT', 'ABBREVIATED')
+    # Shown in the sales tax report (with the sales credit notes). Quotations, billing and delivery notes only
+    # move stock; abbreviated receipts are left out as well (ticket #28)
+    TAX_DOC_TYPES = ('DEPOSIT', 'RECEIPT')
     # Can be converted into a later document of the same sale
     CONVERTIBLE_DOC_TYPES = ('QUOTATION', 'BILLING', 'DELIVERY', 'DEPOSIT')
 
