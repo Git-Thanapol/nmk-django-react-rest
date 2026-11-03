@@ -216,7 +216,7 @@ class TestSalesCreditNote:
 
         Invoice.objects.update(status='BILLED')
         ws = _report(auth_client, company, 'sales_tax')
-        assert ws['C8'].value == 'RT1-691012 (ลดหนี้)'
+        assert ws['C8'].value == 'RT1-691012'  # number only, no "(ลดหนี้)" suffix (ticket #29)
         assert ws['H8'].value == pytest.approx(-3551.40) and ws['I8'].value == pytest.approx(-248.60)
 
     def test_cannot_return_more_than_sold(self, auth_client, company, batch):

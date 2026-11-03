@@ -39,7 +39,8 @@ def _purchase_tax_rows(queryset, credit_notes, report_basis, expenses=None):
     for cn in credit_notes or []:
         rows.append({
             'sort': cn.issue_date if report_basis == 'create_date' else cn.tax_sender_date,
-            'date': cn.issue_date, 'doc_no': f"{cn.credit_note_number} (ลดหนี้)",
+            # Just the number: the negative amounts mark it as a credit note (ticket #29)
+            'date': cn.issue_date, 'doc_no': cn.credit_note_number,
             'vendor': cn.purchase_order.vendor,
             'value': -cn.pre_vat_amount, 'vat': -cn.tax_amount, 'kind': 'CN',
         })
@@ -195,7 +196,7 @@ def _sales_tax_rows(queryset, credit_notes, report_basis):
     for cn in credit_notes or []:
         rows.append({
             'sort': cn.issue_date if report_basis == 'create_date' else cn.tax_sender_date,
-            'date': cn.issue_date, 'doc_no': f"{cn.credit_note_number} (ลดหนี้)", 'invoice': cn.invoice,
+            'date': cn.issue_date, 'doc_no': cn.credit_note_number, 'invoice': cn.invoice,
             'credit_number': cn.credit_note_number,
             'value': -cn.pre_vat_amount, 'vat': -cn.tax_amount, 'is_credit': True,
         })

@@ -136,7 +136,7 @@ class TestReports:
             'start_date': '2026-10-01', 'end_date': '2026-10-31', 'report_basis': 'create_date',
         })
         ws = _sheet(resp)
-        assert ws['C8'].value == 'CN-001 (ลดหนี้)'
+        assert ws['C8'].value == 'CN-001'  # number only, no "(ลดหนี้)" suffix (ticket #29)
         assert ws['H8'].value == Decimal('-2000.00') or ws['H8'].value == -2000
         assert ws['I8'].value == -140
         assert ws['I9'].value == pytest.approx(float(batch.purchase_order.tax_amount) - 140)
