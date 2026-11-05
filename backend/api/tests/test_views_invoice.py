@@ -123,6 +123,25 @@ class TestInvoiceGetViews:
         assert 'ALPHA-001' in content
         assert 'BETA-001' not in content
 
+    def test_list_search_covers_documents_beyond_the_last_1000(self, auth_client, company, user):
+        """Ticket #30: the list shows the last 1000 documents, but a search must find any document in the database."""
+        import datetime
+        Invoice.objects.bulk_create([
+            Invoice(company=company, created_by=user, invoice_number=f'NEW-{i:04d}', invoice_date=datetime.date(2026, 10, 1))
+            for i in range(1001)])
+        InvoiceFactory(company=company, created_by=user, invoice_number='OLD-0001', invoice_date=datetime.date(2020, 1, 1))
+        assert 'OLD-0001' not in auth_client.get('/invoices/').content.decode()
+        content = auth_client.get('/invoices/?q=old-0001').content.decode()
+        assert 'OLD-0001' in content and 'NEW-0001' not in content
+
+    def test_list_search_matches_order_tracking_recipient_and_cancelled(self, auth_client, company, user):
+        InvoiceFactory(company=company, created_by=user, invoice_number='X-1', platform_order_id='ORD12345',
+                       platform_tracking_number='TH9876', recipient_name='สมชาย ใจดี', status='CANCELLED')
+        InvoiceFactory(company=company, created_by=user, invoice_number='X-2')
+        for q in ('ORD123', 'th9876', 'สมชาย'):
+            content = auth_client.get(f'/invoices/?q={q}').content.decode()
+            assert 'X-1' in content and 'X-2' not in content, q
+
 
 # ---------------------------------------------------------------------------
 # POST: FIFO auto-assign

@@ -335,24 +335,34 @@
     <div class="card rounded-xl shadow-sm mt-5 mb-5 border-0">
         <div class="card-header bg-dark bg-gradient border-secondary py-3 d-flex justify-content-between align-items-center">
             <div>
+                {% if search_q %}
+                <h5 class="mb-0 text-white"><i class="bi bi-search me-2"></i>ผลการค้นหา "{{ search_q }}" — {{ invoices|length }} รายการ
+                    <small class="text-secondary ms-2">(ค้นทั้งฐานข้อมูล รวมที่ยกเลิก)</small>
+                    <a href="{% url 'invoice_list' %}{% if request.GET.doc_type %}?doc_type={{ request.GET.doc_type }}{% endif %}" class="btn btn-sm btn-outline-secondary ms-2">ล้างการค้นหา</a>
+                </h5>
+                {% else %}
                 <h5 class="mb-0 text-white"><i class="bi bi-clock-history me-2"></i>เอกสารขายล่าสุด (Last 1000)</h5>
+                {% endif %}
             </div>
             <div class="d-flex gap-2">
-                <form method="GET" class="d-flex">
+                <button type="button" class="btn btn-sm btn-outline-info" onclick="syncGoogleSheet()">
+                    <i class="bi bi-cloud-download me-1"></i> ดึงคำขอใบกำกับ
+                </button>
+                <form method="GET" class="d-flex gap-2" id="listSearchForm">
                     <select name="doc_type" class="form-select form-select-sm bg-dark border-secondary text-light" onchange="this.form.submit()">
                         <option value="">ทุกประเภทเอกสาร</option>
                         {% for code, label in doc_type_choices %}
                         <option value="{{ code }}" {% if request.GET.doc_type == code %}selected{% endif %}>{{ label }}</option>
                         {% endfor %}
                     </select>
+                    {# Typing narrows the rows on screen; Enter (or the button) searches the whole database (ticket #30) #}
+                    <div class="input-group input-group-sm w-auto">
+                        <input type="text" name="q" id="globalSearch" value="{{ search_q }}" class="form-control bg-dark border-secondary text-light"
+                               placeholder="ค้นหา เลขที่ / ลูกค้า / Order ID / Tracking … แล้วกด Enter" style="min-width: 22rem"
+                               title="พิมพ์เพื่อกรองรายการที่แสดง กด Enter เพื่อค้นหาทั้งฐานข้อมูล">
+                        <button type="submit" class="btn btn-outline-light" title="ค้นหาทั้งฐานข้อมูล"><i class="bi bi-search"></i></button>
+                    </div>
                 </form>
-                <button type="button" class="btn btn-sm btn-outline-info" onclick="syncGoogleSheet()">
-                    <i class="bi bi-cloud-download me-1"></i> ดึงคำขอใบกำกับ
-                </button>
-                <div class="input-group input-group-sm w-auto">
-                    <span class="input-group-text bg-secondary border-secondary text-light"><i class="bi bi-search"></i></span>
-                    <input type="text" id="globalSearch" class="form-control bg-dark border-secondary text-light" placeholder="ค้นหา ...">
-                </div>
             </div>
         </div>
 

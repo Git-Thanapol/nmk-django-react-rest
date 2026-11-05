@@ -1341,16 +1341,21 @@ def invoice_view(request, pk=None):
 
     # 4. Fetch Recent Data
     invoices = Invoice.objects.select_related('vendor').order_by('-invoice_date', '-created_at')
-    if request.GET.get('show_cancelled') != '1':
-        invoices = invoices.exclude(status='CANCELLED')
     if request.GET.get('doc_type'):
         invoices = invoices.filter(doc_type=request.GET['doc_type'])
 
-    if request.GET.get('q'):
-        q = request.GET.get('q')
-        invoices = invoices.filter(Q(invoice_number__icontains=q) | Q(vendor__name__icontains=q))
+    # A search runs over the whole database (cancelled documents included); without one the list shows
+    # the last 1000 active documents (ticket #30)
+    search_q = (request.GET.get('q') or '').strip()
+    if search_q:
+        invoices = invoices.filter(
+            Q(invoice_number__icontains=search_q) | Q(vendor__name__icontains=search_q)
+            | Q(platform_order_id__icontains=search_q) | Q(platform_tracking_number__icontains=search_q)
+            | Q(recipient_name__icontains=search_q) | Q(tax_sequence_number__icontains=search_q))
+    elif request.GET.get('show_cancelled') != '1':
+        invoices = invoices.exclude(status='CANCELLED')
 
-    invoices = invoices[:1000]
+    invoices = list(invoices[:1000])
 
     product_costs = json.dumps({
         str(p['id']): float(p['cost_price'])
@@ -1362,6 +1367,7 @@ def invoice_view(request, pk=None):
         'form': form,
         'formset': formset,
         'invoices': invoices,
+        'search_q': search_q,
         'is_editing': is_editing,
         'editing_invoice': invoice_instance,
         'product_costs': product_costs,
