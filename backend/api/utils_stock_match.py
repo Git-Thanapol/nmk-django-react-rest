@@ -7,8 +7,8 @@ from django.utils import timezone
 
 from .models import Invoice, InvoiceItem, Product, PurchaseItem, StockMatchLog
 
-# Platform wording for a finished order (TikTok, Shopee, Lazada)
-COMPLETE_STATUSES = ('เสร็จสมบูรณ์', 'สำเร็จแล้ว', 'delivered', 'confirmed')
+# Platform wording for a finished order (TikTok, Shopee, Lazada; 'COMPLETED' is Amaze's parcel status)
+COMPLETE_STATUSES = ('เสร็จสมบูรณ์', 'สำเร็จแล้ว', 'delivered', 'confirmed', 'COMPLETED')
 COMPLETE_PREFIX = 'ผู้ซื้อได้รับสินค้าแล้ว'
 
 

@@ -6,7 +6,8 @@ from datetime import datetime
 from openpyxl.styles import Font, PatternFill
 
 # Import your existing logic
-from .utils_processors import process_tiktok_orders, process_shopee_orders, process_lazada_orders
+from .utils_processors import (process_tiktok_orders, process_shopee_orders, process_lazada_orders,
+                               process_amaze_orders)
 from .utils_import_core import universal_invoice_import
 from .models import ImportLog, Company
 
@@ -31,6 +32,9 @@ def run_import_background(log_id, file_path, company_id, user_id, platform):
         elif platform == 'lazada':
             header_df, items_df = process_lazada_orders(file_path)
             target_platform_name = 'Lazada'
+        elif platform == 'amaze':
+            header_df, items_df = process_amaze_orders(file_path)
+            target_platform_name = 'Amaze'
 
         # 3. Run Universal Import
         result = universal_invoice_import(
