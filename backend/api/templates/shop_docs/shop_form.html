@@ -1,0 +1,63 @@
+{% extends base_template %}
+{% block title %}ร้าน {{ shop.name }}{% endblock %}
+{% block page_title %}ตั้งค่าร้าน · {{ shop.name }}{% endblock %}
+
+{% block content %}
+<div class="container-fluid px-4 py-3">
+  <form method="post" enctype="multipart/form-data" class="row g-3">
+    {% csrf_token %}
+    <div class="col-lg-7">
+      <div class="card shadow-sm">
+        <div class="card-body">
+          {{ form.non_field_errors }}
+          <div class="row g-2">
+            <div class="col-md-8"><label class="form-label small mb-1">ชื่อร้าน</label>{{ form.name }}{{ form.name.errors }}</div>
+            <div class="col-md-4 d-flex align-items-end"><div class="form-check">{{ form.is_active }} <label class="form-check-label" for="{{ form.is_active.id_for_label }}">เปิดใช้งาน</label></div></div>
+            <div class="col-12"><label class="form-label small mb-1">ที่อยู่</label>{{ form.address }}{{ form.address.errors }}</div>
+            <div class="col-md-5"><label class="form-label small mb-1">โทร</label>{{ form.phone }}{{ form.phone.errors }}</div>
+            <div class="col-md-7"><label class="form-label small mb-1">อีเมล</label>{{ form.email }}{{ form.email.errors }}</div>
+            <div class="col-12"><label class="form-label small mb-1">เงื่อนไขการรับประกัน (ท้ายใบเสนอราคา/ใบเสร็จ)</label>{{ form.warranty_terms }}{{ form.warranty_terms.errors }}</div>
+            <div class="col-12 mt-3 fw-semibold small text-muted">หนังสือรับประกัน</div>
+            <div class="col-12"><label class="form-label small mb-1">ชื่อร้านที่พิมพ์ในหนังสือ <span class="text-muted">(เว้นว่าง = ใช้ชื่อร้าน)</span></label>{{ form.letter_name }}{{ form.letter_name.errors }}</div>
+            <div class="col-md-3"><label class="form-label small mb-1"><i class="bi bi-telephone me-1"></i>โทร</label>{{ form.contact_phone }}</div>
+            <div class="col-md-3"><label class="form-label small mb-1"><i class="bi bi-line me-1"></i>LINE</label>{{ form.contact_line }}</div>
+            <div class="col-md-3"><label class="form-label small mb-1"><i class="bi bi-tiktok me-1"></i>TikTok</label>{{ form.contact_tiktok }}</div>
+            <div class="col-md-3"><label class="form-label small mb-1"><i class="bi bi-bag me-1"></i>ร้านค้าออนไลน์</label>{{ form.contact_shop }}</div>
+            <div class="col-12 form-text">4 ช่องนี้พิมพ์เป็นไอคอนท้ายหนังสือรับประกัน ช่องที่เว้นว่างจะไม่พิมพ์</div>
+          </div>
+        </div>
+        <div class="card-footer d-flex gap-2">
+          <button class="btn btn-primary"><i class="bi bi-save me-1"></i>บันทึก</button>
+          <a href="{% url 'staff_shopdoc_shops' %}" class="btn btn-outline-secondary">ยกเลิก</a>
+        </div>
+      </div>
+    </div>
+    <div class="col-lg-5">
+      <div class="card shadow-sm mb-3">
+        <div class="card-header fw-semibold">โลโก้</div>
+        <div class="card-body text-center">
+          {% if shop.logo %}<img src="{% url 'staff_shopdoc_shop_image' shop.pk 'logo' %}" alt="" class="mb-2" style="max-height: 120px; max-width: 100%">{% endif %}
+          {{ form.logo }}{{ form.logo.errors }}
+          <div class="form-text">PNG พื้นโปร่ง จะพิมพ์กึ่งกลางด้านบนของเอกสาร</div>
+        </div>
+      </div>
+      <div class="card shadow-sm mb-3">
+        <div class="card-header fw-semibold">ลายเซ็นผู้รับเงิน (ใบเสนอราคา / ใบเสร็จ)</div>
+        <div class="card-body text-center">
+          {% if shop.signature %}<img src="{% url 'staff_shopdoc_shop_image' shop.pk 'signature' %}" alt="" class="mb-2" style="max-height: 70px; max-width: 100%">{% endif %}
+          {{ form.signature }}{{ form.signature.errors }}
+          <div class="form-text">ถ้าไม่ใส่ จะเว้นช่องว่างให้เซ็นสด</div>
+        </div>
+      </div>
+      <div class="card shadow-sm">
+        <div class="card-header fw-semibold">ลายเซ็นท้ายหนังสือรับประกัน</div>
+        <div class="card-body text-center">
+          {% if shop.letter_signature %}<img src="{% url 'staff_shopdoc_shop_image' shop.pk 'letter_signature' %}" alt="" class="mb-2" style="max-height: 70px; max-width: 100%">{% endif %}
+          {{ form.letter_signature }}{{ form.letter_signature.errors }}
+          <div class="form-text">ถ้าไม่ใส่ จะใช้ลายเซ็นตัวเขียน "Namkang Mobile" ที่อยู่ในไฟล์ Word ต้นฉบับ</div>
+        </div>
+      </div>
+    </div>
+  </form>
+</div>
+{% endblock %}

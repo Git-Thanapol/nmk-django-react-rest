@@ -1,0 +1,42 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <title>{{ title }}</title>
+    <style>
+        @font-face {
+            font-family: 'Sarabun';
+            src: url('{% static "fonts/Sarabun-Regular.ttf" %}');
+        }
+        @page {
+            size: A4 landscape; margin: 10mm 8mm 12mm;
+            @bottom-right { content: "หน้า / Page " counter(page) " / " counter(pages); font-family: 'Sarabun'; font-size: 9px; }
+        }
+        body { font-family: 'Sarabun', sans-serif; font-size: 9.5px; color: #000; margin: 0; }
+        h1 { font-size: 14px; margin: 0 0 1mm; }
+        .sub { font-size: 10px; margin-bottom: 3mm; color: #333; }
+        table { width: 100%; border-collapse: collapse; }
+        thead { display: table-header-group; }
+        tr { page-break-inside: avoid; }
+        th, td { border: 1px solid #555; padding: 1px 3px; vertical-align: top; }
+        th { background: #e3e9f3; font-weight: bold; text-align: center; }
+        .c { text-align: center; }
+        .r { text-align: right; white-space: nowrap; }
+    </style>
+</head>
+<body>
+    <h1>{{ title }}</h1>
+    <div class="sub">{% if subtitle %}{{ subtitle }} · {% endif %}พิมพ์เมื่อ {{ printed }} · {{ rows|length }} รายการ</div>
+    <table>
+        <thead><tr>{% for label, align in headers %}<th>{{ label }}</th>{% endfor %}</tr></thead>
+        <tbody>
+            {% for row in rows %}
+            <tr>{% for value, align in row %}<td class="{{ align }}">{{ value }}</td>{% endfor %}</tr>
+            {% empty %}
+            <tr><td colspan="{{ headers|length }}" class="c">ไม่มีรายการ</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</body>
+</html>

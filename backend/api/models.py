@@ -1,5 +1,9 @@
 from django.db import models
 from django.contrib.auth.models import User
+from django.db.models.signals import post_delete
+from django.dispatch import receiver
+
+from .storage import PrivateMediaStorage
 
 from django.core.validators import MinValueValidator
 from django.utils import timezone
@@ -49,10 +53,12 @@ class SellingChannel(models.Model):
     code = models.CharField(max_length=50, unique=True)
     description = models.TextField(blank=True)
     is_active = models.BooleanField(default=True)
+    sort_order = models.PositiveIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
     
     class Meta:
         db_table = 'selling_channels'
+        ordering = ['sort_order', 'name']
     
     def __str__(self):
         return self.name
@@ -67,6 +73,8 @@ class Vendor(models.Model):
     address = models.TextField(blank=True,null=True)
     national_id = models.CharField(max_length=13, blank=True, null=True, verbose_name="เลขประจำตัวประชาชน")
     tax_id = models.CharField(max_length=20, blank=True, null=True)
+    # Blank = สำนักงานใหญ่; otherwise the 5-digit branch number from the tax invoice
+    branch_number = models.CharField(max_length=5, blank=True, default='', verbose_name="สาขาที่")
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     
@@ -116,16 +124,26 @@ class Product(models.Model):
             total=Coalesce(Sum('quantity'), 0)
         )['total']
         
-        total_out = self.invoice_items.aggregate(
+        # Cancelled and converted documents gave their stock back
+        total_out = self.invoice_items.exclude(invoice__status__in=Invoice.STOCK_RELEASED_STATUSES).aggregate(
             total=Coalesce(Sum('quantity'), 0)
         )['total']
-        
-        return total_in - total_out
+
+        returned = self.credit_note_items.filter(credit_note__status='ISSUED').aggregate(
+            total=Coalesce(Sum('quantity'), 0)
+        )['total']
+
+        sales_returned = self.sales_credit_note_items.filter(credit_note__status='ISSUED').aggregate(
+            total=Coalesce(Sum('quantity'), 0)
+        )['total']
+
+        return total_in - total_out - returned + sales_returned
 
 class PurchaseOrder(models.Model):
     """Purchase order from vendors"""
     STATUS_CHOICES = [
         ('PAID', 'ชำระเงินแล้ว'),
+        ('PENDING_REVIEW', 'รอการตรวจสอบ'),
         ('CANCELLED', 'ยกเลิก'),
     ]
 
@@ -133,8 +151,9 @@ class PurchaseOrder(models.Model):
         ('Credit', 'เครดิต'),
         ('Cash', 'เงินสด'),
         ('Check', 'เงินเช็ค'),
+        ('Transfer', 'โอน'),
     ]
-    
+
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='purchase_orders')
     po_number = models.CharField(max_length=100)
     vendor = models.ForeignKey(Vendor, on_delete=models.PROTECT, related_name='purchase_orders')
@@ -160,8 +179,8 @@ class PurchaseOrder(models.Model):
     cancelled_at = models.DateTimeField(null=True, blank=True)
     cancelled_by = models.ForeignKey('auth.User', null=True, blank=True, on_delete=models.PROTECT, related_name='+')
     cancel_reason = models.CharField(max_length=255, blank=True)
-
-
+    # PDF import: lines read by AI, shown as hints until staff confirm (PENDING_REVIEW)
+    extracted_data = models.JSONField(null=True, blank=True)
 
     class Meta:
         db_table = 'purchase_orders'
@@ -176,20 +195,26 @@ class PurchaseOrder(models.Model):
         from .models import PurchaseItem
         items = PurchaseItem.objects.filter(purchase_order=self)
         self.subtotal = sum((item.total_price for item in items), Decimal('0'))
-        
+
         # Helper to convert to Decimal for math safety
         t_percent = Decimal(str(self.tax_percent))
         divisor = Decimal('1') + (t_percent / Decimal('100'))
+        after_discount = self.subtotal - Decimal(str(self.discount_amount or 0))
 
         if self.tax_include:
-            # Reverse Calc: Tax = Subtotal - (Subtotal / 1.07)
-            self.tax_amount = self.subtotal - (self.subtotal / divisor)
+            # Reverse Calc: NET = after discount, Tax = NET - (NET / 1.07)
+            self.total_amount = after_discount
+            self.tax_amount = (after_discount - after_discount / divisor).quantize(Decimal('0.01'))
         else:
-            # Forward Calc
-            self.tax_amount = self.subtotal * (t_percent / Decimal('100'))
-        
-        self.total_amount = self.subtotal + self.tax_amount
+            # Forward Calc: PRE-VAT = after discount, NET = PRE-VAT + Tax
+            self.tax_amount = (after_discount * t_percent / Decimal('100')).quantize(Decimal('0.01'))
+            self.total_amount = after_discount + self.tax_amount
         self.save()
+
+    @property
+    def pre_vat_amount(self):
+        """จำนวนเงินก่อนภาษี / PRE-VAT Amount"""
+        return self.total_amount - self.tax_amount
     
     def get_item_count(self):
         """Get item count without using reverse relation in property"""
@@ -243,17 +268,126 @@ class PurchaseAttachment(models.Model):
     def __str__(self):
         return f"Attachment for {self.purchase_order} - {self.file.name}"
 
+class PurchaseCreditNote(models.Model):
+    """ใบลดหนี้ที่เราออกให้ผู้ขาย เมื่อคืนสินค้าจากใบซื้อเข้า (ยอดเป็นค่าลบในรายงานภาษีซื้อ)"""
+    STATUS_CHOICES = [
+        ('ISSUED', 'ออกแล้ว'),
+        ('CANCELLED', 'ยกเลิก'),
+    ]
+
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='purchase_credit_notes')
+    purchase_order = models.ForeignKey(PurchaseOrder, on_delete=models.PROTECT, related_name='credit_notes')
+    credit_note_number = models.CharField(max_length=100, verbose_name="เลขที่ใบลดหนี้")
+    issue_date = models.DateField(default=timezone.now, verbose_name="วันที่ใบลดหนี้")
+    reason = models.CharField(max_length=255, verbose_name="เหตุผลการลดหนี้")
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='ISSUED')
+
+    # Copied from the source PO so the credit is taxed the same way
+    tax_include = models.BooleanField(default=True)
+    tax_percent = models.DecimalField(max_digits=5, decimal_places=2, default=7)
+    # Stored positive; reports show them negative
+    subtotal = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    tax_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    total_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    notes = models.TextField(blank=True, null=True)
+
+    tax_sender_date = models.DateField(null=True, blank=True)
+    tax_sequence_number = models.CharField(max_length=100, blank=True, null=True)
+    created_by = models.ForeignKey('auth.User', on_delete=models.PROTECT, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancelled_by = models.ForeignKey('auth.User', null=True, blank=True, on_delete=models.PROTECT, related_name='+')
+    cancel_reason = models.CharField(max_length=255, blank=True)
+
+    class Meta:
+        db_table = 'purchase_credit_notes'
+        ordering = ['-issue_date', '-id']
+
+    def __str__(self):
+        return f"{self.credit_note_number} ({self.company})"
+
+    def calculate_totals(self):
+        self.subtotal = sum((i.total_price for i in self.items.all()), Decimal('0'))
+        t_percent = Decimal(str(self.tax_percent))
+        if self.tax_include:
+            self.total_amount = self.subtotal
+            self.tax_amount = (self.subtotal - self.subtotal / (1 + t_percent / 100)).quantize(Decimal('0.01'))
+        else:
+            self.tax_amount = (self.subtotal * t_percent / 100).quantize(Decimal('0.01'))
+            self.total_amount = self.subtotal + self.tax_amount
+        self.save(update_fields=['subtotal', 'tax_amount', 'total_amount'])
+
+    @property
+    def pre_vat_amount(self):
+        return self.total_amount - self.tax_amount
+
+    @property
+    def original_pre_vat(self):
+        """มูลค่าตามใบกำกับเดิม (ก่อนภาษี)"""
+        return self.purchase_order.pre_vat_amount
+
+class PurchaseCreditNoteAttachment(models.Model):
+    """External documents for a purchase credit note (e.g. the vendor's copy)"""
+    credit_note = models.ForeignKey(PurchaseCreditNote, on_delete=models.CASCADE, related_name='attachments')
+    file = models.FileField(upload_to='credit_note_attachments/%Y/%m/')
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'purchase_credit_note_attachments'
+        ordering = ['-uploaded_at']
+
+    def __str__(self):
+        return f"Attachment for {self.credit_note} - {self.file.name}"
+
+class PurchaseCreditNoteItem(models.Model):
+    """สินค้าที่คืน — ตัดจาก batch (PurchaseItem) เดิม"""
+    credit_note = models.ForeignKey(PurchaseCreditNote, on_delete=models.CASCADE, related_name='items')
+    purchase_item = models.ForeignKey(PurchaseItem, on_delete=models.PROTECT, related_name='credit_note_items')
+    product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name='credit_note_items')
+    quantity = models.PositiveIntegerField(validators=[MinValueValidator(1)])
+    unit_cost = models.DecimalField(max_digits=10, decimal_places=2)
+    total_price = models.DecimalField(max_digits=12, decimal_places=2, editable=False)
+
+    class Meta:
+        db_table = 'purchase_credit_note_items'
+
+    def save(self, *args, **kwargs):
+        self.total_price = self.quantity * self.unit_cost
+        super().save(*args, **kwargs)
+
 class Invoice(models.Model):
     """Sales Invoice with platform integration fields"""
     STATUS_CHOICES = [
         ('UNPRINTED', 'ยังไม่ได้ปริ้น'),
         ('BILLED', 'ออกใบกำกับภาษีแล้ว'),
+        ('CONVERTED', 'แปลงเป็นเอกสารอื่นแล้ว'),
         ('CANCELLED', 'ยกเลิก'),
     ]
+    # Items of these documents no longer hold stock
+    STOCK_RELEASED_STATUSES = ('CANCELLED', 'CONVERTED')
+
+    DOC_TYPE_CHOICES = [
+        ('QUOTATION', 'ใบเสนอราคา'),
+        ('BILLING', 'ใบแจ้งหนี้'),
+        ('DELIVERY', 'ใบส่งของ'),
+        ('DEPOSIT', 'ใบรับเงินมัดจำ / ใบกำกับภาษี'),
+        ('RECEIPT', 'ใบเสร็จรับเงิน / ใบกำกับภาษี'),
+        ('ABBREVIATED', 'ใบเสร็จรับเงิน / ใบกำกับภาษีอย่างย่อ'),
+    ]
+    # Shown in the sales tax report (with the sales credit notes). Quotations, billing and delivery notes only
+    # move stock; abbreviated receipts are left out as well (ticket #28)
+    TAX_DOC_TYPES = ('DEPOSIT', 'RECEIPT')
+    # Can be converted into a later document of the same sale
+    CONVERTIBLE_DOC_TYPES = ('QUOTATION', 'BILLING', 'DELIVERY', 'DEPOSIT')
 
     # Identifiers
-    invoice_number = models.CharField(max_length=100) # Unique per company
-    company = models.ForeignKey('Company', on_delete=models.CASCADE, related_name='invoices')    
+    doc_type = models.CharField(max_length=20, choices=DOC_TYPE_CHOICES, default='RECEIPT', verbose_name="ประเภทเอกสาร")
+    invoice_number = models.CharField(max_length=100) # Unique per company + doc type
+    company = models.ForeignKey('Company', on_delete=models.CASCADE, related_name='invoices')
+    # Earlier document of the same sale this one was converted from
+    source = models.ForeignKey('self', on_delete=models.PROTECT, null=True, blank=True, related_name='derived_docs')
+    payment_terms = models.CharField(max_length=100, blank=True, default='', verbose_name="เงื่อนไขการชำระเงิน")
+    due_date = models.DateField(null=True, blank=True, verbose_name="วันที่ครบกำหนด")
     
     # Customer - Nullable for high volume platform imports
     vendor = models.ForeignKey('Vendor', on_delete=models.PROTECT, related_name='invoices', null=True, blank=True)
@@ -302,7 +436,8 @@ class Invoice(models.Model):
     
     class Meta:
         db_table = 'invoices'
-        unique_together = ['company', 'invoice_number']
+        # A deposit and its receipt may share one number
+        unique_together = ['company', 'doc_type', 'invoice_number']
         ordering = ['-invoice_date']
     
     def __str__(self):
@@ -323,22 +458,18 @@ class Invoice(models.Model):
         # Helper to convert to Decimal for math safety
         t_percent = Decimal(str(self.tax_percent))
         divisor = Decimal(1) + (t_percent / Decimal(100))
+        # VAT is on the value after discount. Shipping is no longer billed on sales.
+        after_discount = self.subtotal - Decimal(str(self.discount_amount or 0))
 
         if self.tax_include:
-            # Reverse Calc: Tax = Subtotal - (Subtotal / 1.07)
-            # FIX: Use Decimal arithmetic
-            self.tax_amount = self.subtotal - (self.subtotal / divisor)
+            # Reverse Calc: NET = after discount, Tax = NET - (NET / 1.07)
+            self.grand_total = after_discount
+            self.tax_amount = (after_discount - after_discount / divisor).quantize(Decimal('0.01'))
         else:
-            # Forward Calc
-            self.tax_amount = self.subtotal * (t_percent / Decimal(100))
+            # Forward Calc: PRE-VAT = after discount, NET = PRE-VAT + Tax
+            self.tax_amount = (after_discount * t_percent / Decimal(100)).quantize(Decimal('0.01'))
+            self.grand_total = after_discount + self.tax_amount
 
-        # Logic for manual input
-        if self.tax_include:
-             # Subtotal acts as the base with tax, we just add shipping
-            self.grand_total = self.subtotal + self.shipping_cost - self.discount_amount
-        else:
-            self.grand_total = self.subtotal + self.tax_amount + self.shipping_cost - self.discount_amount
-            
         self.save()
     
     def get_item_count(self):
@@ -366,6 +497,11 @@ class InvoiceItem(models.Model):
 
     sku = models.CharField(max_length=255, blank=True)  # Store platform SKU/name for reference
     item_name = models.TextField(blank=True)    
+    # One-line sub-row under the item (e.g. "Color Pink"); not printed when blank
+    note = models.CharField(max_length=255, blank=True, default='', verbose_name="ข้อความย่อย")
+    # Set on a negative "หักเงินมัดจำ" line: the deposit document it uses up
+    deposit_invoice = models.ForeignKey(Invoice, on_delete=models.PROTECT, null=True, blank=True,
+                                        related_name='deposit_deductions')
     quantity = models.PositiveIntegerField(validators=[MinValueValidator(1)])
     unit_price = models.DecimalField(max_digits=10, decimal_places=2)
     total_price = models.DecimalField(max_digits=12, decimal_places=2, editable=False)
@@ -392,6 +528,9 @@ class InvoiceItem(models.Model):
                 except InvoiceItem.DoesNotExist:
                     old_qty = 0
                 available += old_qty
+            # Converting an earlier document of the same sale: the units it holds in this batch are handed
+            # over to the new document, so they count as available (set by the view as {batch id: qty}).
+            available += (getattr(self, 'stock_credit', None) or {}).get(self.purchase_item_id, 0)
 
             if self.quantity > available:
                 raise ValidationError(
@@ -433,7 +572,82 @@ class InvoiceItem(models.Model):
         if self.total_price > 0:
             return (self.profit / self.total_price) * 100
         return Decimal(0)
-    
+
+class SalesCreditNote(models.Model):
+    """ใบลดหนี้ / ใบกำกับภาษี ที่เราออกให้ลูกค้าเมื่อรับคืนสินค้า (ยอดเป็นค่าลบในรายงานภาษีขาย)"""
+    STATUS_CHOICES = [
+        ('ISSUED', 'ออกแล้ว'),
+        ('CANCELLED', 'ยกเลิก'),
+    ]
+
+    company = models.ForeignKey('Company', on_delete=models.CASCADE, related_name='sales_credit_notes')
+    invoice = models.ForeignKey(Invoice, on_delete=models.PROTECT, related_name='credit_notes')
+    credit_note_number = models.CharField(max_length=100, verbose_name="เลขที่ใบรับคืน")
+    issue_date = models.DateField(default=timezone.now, verbose_name="วันที่ใบลดหนี้")
+    reason = models.CharField(max_length=255, verbose_name="เหตุผลการลดหนี้")
+    saleperson = models.CharField(max_length=100, blank=True, verbose_name="พนักงานขาย")
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='ISSUED')
+
+    # Copied from the source invoice so the credit is taxed the same way
+    tax_include = models.BooleanField(default=True)
+    tax_percent = models.DecimalField(max_digits=5, decimal_places=2, default=7)
+    # Stored positive; reports show them negative
+    subtotal = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    tax_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    total_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    notes = models.TextField(blank=True, null=True)
+
+    tax_sender_date = models.DateField(null=True, blank=True)
+    tax_sequence_number = models.CharField(max_length=100, blank=True, null=True)
+    created_by = models.ForeignKey('auth.User', on_delete=models.PROTECT, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancelled_by = models.ForeignKey('auth.User', null=True, blank=True, on_delete=models.PROTECT, related_name='+')
+    cancel_reason = models.CharField(max_length=255, blank=True)
+
+    class Meta:
+        db_table = 'sales_credit_notes'
+        ordering = ['-issue_date', '-id']
+
+    def __str__(self):
+        return f"{self.credit_note_number} ({self.company})"
+
+    def calculate_totals(self):
+        self.subtotal = sum((i.total_price for i in self.items.all()), Decimal('0'))
+        t_percent = Decimal(str(self.tax_percent))
+        if self.tax_include:
+            self.total_amount = self.subtotal
+            self.tax_amount = (self.subtotal - self.subtotal / (1 + t_percent / 100)).quantize(Decimal('0.01'))
+        else:
+            self.tax_amount = (self.subtotal * t_percent / 100).quantize(Decimal('0.01'))
+            self.total_amount = self.subtotal + self.tax_amount
+        self.save(update_fields=['subtotal', 'tax_amount', 'total_amount'])
+
+    @property
+    def pre_vat_amount(self):
+        return self.total_amount - self.tax_amount
+
+    @property
+    def original_pre_vat(self):
+        """มูลค่าตามใบกำกับเดิม (ก่อนภาษี)"""
+        return self.invoice.grand_total - self.invoice.tax_amount
+
+class SalesCreditNoteItem(models.Model):
+    """สินค้าที่ลูกค้าคืน — คืนเข้า batch (PurchaseItem) ที่ขายออกไป"""
+    credit_note = models.ForeignKey(SalesCreditNote, on_delete=models.CASCADE, related_name='items')
+    invoice_item = models.ForeignKey(InvoiceItem, on_delete=models.PROTECT, related_name='credit_note_items')
+    product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name='sales_credit_note_items')
+    quantity = models.PositiveIntegerField(validators=[MinValueValidator(1)])
+    unit_price = models.DecimalField(max_digits=10, decimal_places=2)
+    total_price = models.DecimalField(max_digits=12, decimal_places=2, editable=False)
+
+    class Meta:
+        db_table = 'sales_credit_note_items'
+
+    def save(self, *args, **kwargs):
+        self.total_price = self.quantity * self.unit_price
+        super().save(*args, **kwargs)
+
 class Transaction(models.Model):
     """Other income/expense transactions"""
     TRANSACTION_TYPES = [
@@ -457,24 +671,45 @@ class Transaction(models.Model):
     transaction_date = models.DateField(default=timezone.now)
     type = models.CharField(max_length=10, choices=TRANSACTION_TYPES)
     category = models.CharField(max_length=20, choices=CATEGORY_CHOICES)
-    amount = models.DecimalField(max_digits=10, decimal_places=2, validators=[MinValueValidator(0.01)])
+    # Before VAT, as in the old program (ticket #23)
+    amount = models.DecimalField(max_digits=12, decimal_places=2, validators=[MinValueValidator(0.01)],
+                                 verbose_name='จำนวนเงิน')
+    discount_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0, verbose_name='ส่วนลด')
+    tax_percent = models.DecimalField(max_digits=5, decimal_places=2, default=0, verbose_name='อัตราภาษี')
+    tax_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0, editable=False)
+    total_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0, editable=False)
+    tax_sequence_number = models.CharField(max_length=100, blank=True, verbose_name='เลขที่ลำดับภาษี')
+    tax_sender_date = models.DateField(null=True, blank=True, verbose_name='วันที่กำหนดส่งภาษี')
     description = models.TextField()
-    reference = models.CharField(max_length=100, blank=True)  # For external reference
+    reference = models.CharField(max_length=100, blank=True)  # Vendor's receipt / tax invoice number
     created_by = models.ForeignKey('auth.User', on_delete=models.PROTECT)
     created_at = models.DateTimeField(auto_now_add=True)
-    
+
     class Meta:
         db_table = 'transactions'
         unique_together = ['company', 'transaction_number']
         ordering = ['-transaction_date']
-    
+
     def __str__(self):
         return f"{self.transaction_number} - {self.description} ({self.company})"
-    
+
+    @property
+    def net_amount(self):
+        """ยอดเงินสุทธิ: before VAT, after the discount."""
+        return (self.amount or Decimal('0')) - (self.discount_amount or Decimal('0'))
+
+    def save(self, *args, **kwargs):
+        net = self.net_amount
+        self.tax_amount = (net * Decimal(str(self.tax_percent or 0)) / Decimal('100')).quantize(Decimal('0.01'))
+        self.total_amount = net + self.tax_amount
+        if kwargs.get('update_fields') is not None:
+            kwargs['update_fields'] = set(kwargs['update_fields']) | {'tax_amount', 'total_amount'}
+        super().save(*args, **kwargs)
+
     @property
     def signed_amount(self):
         """Return positive for income, negative for expense"""
-        return self.amount if self.type == 'INCOME' else -self.amount
+        return self.total_amount if self.type == 'INCOME' else -self.total_amount
 
 class TransactionAttachment(models.Model):
     """File attachments for a transaction"""
@@ -585,7 +820,9 @@ class ImportLog(models.Model):
     
     # We will save the generated Error Excel here
     error_file = models.FileField(upload_to='import_errors/', null=True, blank=True)
-    
+    # Per-file results for multi-file imports: [{file, status, message, po_id}]
+    details = models.JSONField(default=list, blank=True)
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -807,3 +1044,375 @@ class BugReportImage(models.Model):
 
     def __str__(self):
         return f"Image for {self.bug_report_id or 'draft'}"
+
+def bug_report_file_path(instance, filename):
+    import os
+    import uuid
+    from datetime import date
+    ext = os.path.splitext(filename)[1].lower()
+    return f'{date.today():%Y/%m}/{uuid.uuid4().hex}{ext}'
+
+
+class BugReportAttachment(models.Model):
+    """Non-image attachment (platform CSV/XLSX etc.). Stored in private storage and
+    served only via a login-protected view."""
+    ALLOWED_EXTENSIONS = ('.csv', '.xlsx', '.xls', '.txt', '.json', '.pdf', '.zip')
+    MAX_SIZE = 20 * 1024 * 1024  # 20 MB
+
+    bug_report = models.ForeignKey(
+        BugReport, on_delete=models.CASCADE, null=True, blank=True, related_name='attachments'
+    )
+    file = models.FileField(upload_to=bug_report_file_path, storage=PrivateMediaStorage())
+    original_name = models.CharField(max_length=255)
+    size = models.PositiveIntegerField(default=0)
+    session_key = models.CharField(max_length=40, blank=True, db_index=True)
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'bug_report_attachments'
+        ordering = ['uploaded_at']
+
+    def __str__(self):
+        return self.original_name
+
+
+@receiver(post_delete, sender=BugReportAttachment)
+@receiver(post_delete, sender=BugReportImage)
+def _delete_bug_report_file(sender, instance, **kwargs):
+    """Remove the stored file when a row is deleted (queryset delete and CASCADE included)."""
+    f = instance.file if sender is BugReportAttachment else instance.image
+    if f:
+        f.delete(save=False)
+
+
+# ---------------------------------------------------------------------------
+# Customer tax invoice requests (public form, no login)
+# ---------------------------------------------------------------------------
+
+class TaxInvoiceRequest(models.Model):
+    """A customer's request for a full tax invoice, matched to imported orders by order ID."""
+    CUSTOMER_TYPE_CHOICES = [('PERSON', 'บุคคลธรรมดา'), ('COMPANY', 'นิติบุคคล')]
+    STATUS_CHOICES = [
+        ('NEW', 'รอ Match ออเดอร์'),
+        ('MATCHED', 'พบออเดอร์แล้ว'),
+        ('ISSUED', 'ออกเอกสารแล้ว'),
+        ('REJECTED', 'ยกเลิก/ปฏิเสธ'),
+    ]
+    # Still waiting on the accountant; a resubmit for the same order updates these
+    OPEN_STATUSES = ('NEW', 'MATCHED')
+
+    customer_type = models.CharField(max_length=10, choices=CUSTOMER_TYPE_CHOICES, default='PERSON', verbose_name='ประเภทผู้เสียภาษี')
+    name = models.CharField(max_length=200, verbose_name='ชื่อ / นามบริษัท')
+    tax_id = models.CharField(max_length=13, verbose_name='เลขประจำตัวผู้เสียภาษี')
+    is_head_office = models.BooleanField(default=True, verbose_name='สำนักงานใหญ่')
+    branch_number = models.CharField(max_length=5, blank=True, default='', verbose_name='สาขาที่')
+    phone = models.CharField(max_length=20, verbose_name='เบอร์โทรที่ติดต่อได้')
+    email = models.EmailField(verbose_name='E-mail')
+    address_no = models.CharField(max_length=255, verbose_name='ที่อยู่เลขที่')
+    subdistrict = models.CharField(max_length=100, verbose_name='ตำบล / แขวง')
+    district = models.CharField(max_length=100, verbose_name='อำเภอ / เขต')
+    province = models.CharField(max_length=100, verbose_name='จังหวัด')
+    postcode = models.CharField(max_length=5, verbose_name='รหัสไปรษณีย์')
+    channel = models.ForeignKey(SellingChannel, on_delete=models.PROTECT, related_name='tax_requests', verbose_name='ช่องทางการสั่งซื้อ')
+    order_id = models.CharField(max_length=100, db_index=True, verbose_name='หมายเลขออเดอร์')
+
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='NEW')
+    invoices = models.ManyToManyField('Invoice', blank=True, related_name='tax_requests')
+    matched_at = models.DateTimeField(null=True, blank=True)
+    staff_note = models.TextField(blank=True, verbose_name='หมายเหตุ')
+    submitted_ip = models.GenericIPAddressField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+
+    class Meta:
+        db_table = 'tax_invoice_requests'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.order_id} — {self.name}"
+
+    @property
+    def branch_label(self):
+        return 'สำนักงานใหญ่' if self.is_head_office else f'สาขาที่ {self.branch_number}'
+
+    @property
+    def full_address(self):
+        # Bangkok uses แขวง/เขต; elsewhere ตำบล/อำเภอ
+        bkk = 'กรุงเทพ' in self.province
+        return (f"{self.address_no} {'แขวง' if bkk else 'ตำบล'}{self.subdistrict} "
+                f"{'เขต' if bkk else 'อำเภอ'}{self.district} "
+                f"{'' if bkk else 'จังหวัด'}{self.province} {self.postcode}")
+
+
+class StockMatchLog(models.Model):
+    """One link of an online sale line to the stock item actually shipped. Undo puts it back."""
+    REASON_CHOICES = [
+        ('CHAT_CHANGE', 'ลูกค้าเปลี่ยนรุ่น/สีทางแชท'),
+        ('AS_SHIPPED', 'ผูกสินค้าตามที่จัดส่งจริง'),
+        ('NAME_MISMATCH', 'ชื่อในแพลตฟอร์มไม่ตรงกับรหัสสต็อก'),
+        ('OTHER', 'อื่นๆ'),
+    ]
+    # These need a note: which chat / what happened
+    NOTE_REQUIRED = ('CHAT_CHANGE', 'OTHER')
+
+    invoice = models.ForeignKey(Invoice, on_delete=models.CASCADE, related_name='stock_match_logs')
+    invoice_item = models.ForeignKey(InvoiceItem, on_delete=models.CASCADE, related_name='stock_match_logs')
+    # Platform line as imported, kept even if the line changes later
+    platform_sku = models.CharField(max_length=255, blank=True)
+    platform_item_name = models.TextField(blank=True)
+    quantity = models.PositiveIntegerField()
+    old_product = models.ForeignKey('Product', on_delete=models.PROTECT, null=True, blank=True, related_name='+')
+    old_purchase_item = models.ForeignKey(PurchaseItem, on_delete=models.PROTECT, null=True, blank=True, related_name='+')
+    new_product = models.ForeignKey('Product', on_delete=models.PROTECT, related_name='+')
+    new_purchase_item = models.ForeignKey(PurchaseItem, on_delete=models.PROTECT, related_name='+')
+    unit_cost = models.DecimalField(max_digits=10, decimal_places=2)
+    reason = models.CharField(max_length=20, choices=REASON_CHOICES)
+    note = models.CharField(max_length=500, blank=True)
+    created_by = models.ForeignKey('auth.User', on_delete=models.PROTECT, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+    undone_at = models.DateTimeField(null=True, blank=True)
+    undone_by = models.ForeignKey('auth.User', on_delete=models.PROTECT, null=True, blank=True, related_name='+')
+
+    class Meta:
+        db_table = 'stock_match_logs'
+        ordering = ['-created_at', '-id']
+
+    def __str__(self):
+        return f"{self.invoice.invoice_number}: {self.new_product.sku} x {self.quantity}"
+
+
+def bank_statement_file_path(instance, filename):
+    from datetime import date
+    return f'bank_statements/{date.today():%Y/%m}/{filename}'
+
+
+class BankAccount(models.Model):
+    """A bank account whose statement PDFs are uploaded (ticket #24)."""
+    BANK_CHOICES = [
+        ('SCB', 'ไทยพาณิชย์ (SCB)'), ('SCB_CORP', 'ไทยพาณิชย์ นิติบุคคล (SCB Business)'),
+        ('KBANK', 'กสิกรไทย (KBANK)'), ('BBL', 'กรุงเทพ (BBL)'), ('TTB', 'ทีทีบี (TTB)'),
+    ]
+    bank = models.CharField(max_length=10, choices=BANK_CHOICES)
+    account_number = models.CharField(max_length=20, unique=True, verbose_name='เลขที่บัญชี')  # digits only
+    name = models.CharField(max_length=120, verbose_name='ชื่อที่แสดง')
+    owner_name = models.CharField(max_length=200, blank=True, verbose_name='ชื่อเจ้าของบัญชี')
+    company = models.ForeignKey(Company, on_delete=models.SET_NULL, null=True, blank=True,
+                                related_name='bank_accounts', verbose_name='บริษัท')
+    # Fernet token (utils_bank_statement.encrypt_password); never shown back
+    pdf_password = models.TextField(blank=True)
+    is_active = models.BooleanField(default=True, verbose_name='ใช้งาน')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'bank_accounts'
+        ordering = ['name']
+
+    def __str__(self):
+        return self.name
+
+    @property
+    def number_display(self):
+        n = self.account_number
+        return f'{n[:3]}-{n[3]}-{n[4:9]}-{n[9:]}' if len(n) == 10 else n
+
+
+class BankStatementFile(models.Model):
+    """One uploaded statement PDF; the same file uploaded twice is kept once."""
+    account = models.ForeignKey(BankAccount, on_delete=models.CASCADE, related_name='files')
+    file = models.FileField(upload_to=bank_statement_file_path, storage=PrivateMediaStorage(), blank=True)
+    original_name = models.CharField(max_length=255)
+    sha256 = models.CharField(max_length=64)
+    size = models.PositiveIntegerField(default=0)
+    period_start = models.DateField(null=True, blank=True)
+    period_end = models.DateField(null=True, blank=True)
+    opening_balance = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True)
+    row_count = models.PositiveIntegerField(default=0)
+    new_rows = models.PositiveIntegerField(default=0)
+    warnings = models.TextField(blank=True)
+    uploaded_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='+')
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'bank_statement_files'
+        ordering = ['-uploaded_at']
+        constraints = [models.UniqueConstraint(fields=['account', 'sha256'], name='uniq_bank_statement_file')]
+
+    def __str__(self):
+        return self.original_name
+
+
+class BankTransaction(models.Model):
+    """One statement row. Money in or out, never both."""
+    account = models.ForeignKey(BankAccount, on_delete=models.CASCADE, related_name='transactions')
+    source = models.ForeignKey(BankStatementFile, on_delete=models.SET_NULL, null=True, related_name='transactions')
+    date = models.DateField(db_index=True)
+    time = models.TimeField(null=True, blank=True)
+    seq = models.PositiveIntegerField(default=0)  # order within the statement, for rows at the same minute
+    code = models.CharField(max_length=60, blank=True)
+    channel = models.CharField(max_length=80, blank=True)
+    cheque_no = models.CharField(max_length=30, blank=True)
+    withdrawal = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True)
+    deposit = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True)
+    balance = models.DecimalField(max_digits=15, decimal_places=2)
+    description = models.TextField(blank=True)
+    note = models.CharField(max_length=500, blank=True)
+    note_updated_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    note_updated_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'bank_transactions'
+        ordering = ['date', 'time', 'seq']
+        indexes = [models.Index(fields=['account', 'date'])]
+
+    def __str__(self):
+        return f'{self.account} {self.date} {self.withdrawal or self.deposit}'
+
+
+class BankPendingNote(models.Model):
+    """A note from the old Google Sheet whose statement row is not uploaded yet; applied on import."""
+    account_number = models.CharField(max_length=20, db_index=True)
+    date = models.DateField()
+    time = models.TimeField(null=True, blank=True)
+    amount = models.DecimalField(max_digits=15, decimal_places=2)
+    balance = models.DecimalField(max_digits=15, decimal_places=2)
+    note = models.CharField(max_length=500)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'bank_pending_notes'
+
+    @property
+    def key(self):
+        return (self.account_number, self.date, self.time, self.amount, self.balance)
+
+
+# ---------------------------------------------------------------------------
+# Shop-front documents: quotation, receipt, warranty letter (ticket #25)
+# ---------------------------------------------------------------------------
+
+def shop_image_path(instance, filename):
+    import os
+    import uuid
+    ext = os.path.splitext(filename)[1].lower() or '.png'
+    return f'shops/{uuid.uuid4().hex}{ext}'
+
+
+class Shop(models.Model):
+    """A retail shop that issues customer documents. Not a legal company: no VAT, no stock."""
+    code = models.SlugField(max_length=20, unique=True)
+    name = models.CharField(max_length=100, verbose_name='ชื่อร้าน')
+    address = models.TextField(blank=True, verbose_name='ที่อยู่')
+    phone = models.CharField(max_length=50, blank=True, verbose_name='โทร')
+    email = models.CharField(max_length=100, blank=True, verbose_name='อีเมล')
+    logo = models.ImageField(upload_to=shop_image_path, storage=PrivateMediaStorage(), blank=True, null=True)
+    signature = models.ImageField(upload_to=shop_image_path, storage=PrivateMediaStorage(), blank=True, null=True,
+                                  verbose_name='ลายเซ็น')
+    # Blank = the letter keeps the signature picture that is inside the shop's Word file
+    letter_signature = models.ImageField(upload_to=shop_image_path, storage=PrivateMediaStorage(), blank=True, null=True,
+                                         verbose_name='ลายเซ็นหนังสือรับประกัน')
+    warranty_terms = models.TextField(blank=True, verbose_name='เงื่อนไขการรับประกัน (ท้ายใบเสร็จ)')
+    # Warranty letter: the shop name as written in the letter and the 4 footer contacts (phone, LINE, TikTok, store)
+    letter_name = models.CharField(max_length=100, blank=True, verbose_name='ชื่อร้านในหนังสือรับประกัน')
+    contact_phone = models.CharField(max_length=50, blank=True, verbose_name='โทร (ท้ายหนังสือ)')
+    contact_line = models.CharField(max_length=50, blank=True, verbose_name='LINE')
+    contact_tiktok = models.CharField(max_length=50, blank=True, verbose_name='TikTok')
+    contact_shop = models.CharField(max_length=50, blank=True, verbose_name='ชื่อร้านค้าออนไลน์')
+    sort_order = models.PositiveIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = 'shops'
+        ordering = ['sort_order', 'id']
+
+    def __str__(self):
+        return self.name
+
+    @property
+    def letter_title(self):
+        return self.letter_name or self.name
+
+    @property
+    def footer_contacts(self):
+        """(icon, text) pairs printed at the foot of the warranty letter; blank ones are skipped."""
+        return [(icon, v) for icon, v in (('phone', self.contact_phone), ('line', self.contact_line),
+                                          ('tiktok', self.contact_tiktok), ('shop', self.contact_shop)) if v]
+
+
+class ShopDocument(models.Model):
+    DOC_TYPES = [('QUOTATION', 'ใบเสนอราคา'), ('RECEIPT', 'ใบเสร็จรับเงิน'), ('WARRANTY', 'หนังสือรับประกัน')]
+    STATUS_CHOICES = [('ACTIVE', 'ใช้งาน'), ('CANCELLED', 'ยกเลิก')]
+    WARRANTY_TYPES = [('GENERAL', 'ทั่วไป'), ('SAMSUNG', 'Samsung'), ('APPLE', 'Apple')]
+    SERIES = {'QUOTATION': 'SV', 'RECEIPT': 'SV', 'WARRANTY': 'WR'}
+
+    shop = models.ForeignKey(Shop, on_delete=models.PROTECT, related_name='documents')
+    doc_type = models.CharField(max_length=10, choices=DOC_TYPES)
+    number = models.CharField(max_length=20)
+    date = models.DateField()
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='ACTIVE')
+    customer_name = models.CharField(max_length=200, blank=True)
+    customer_address = models.TextField(blank=True)
+    customer_phone = models.CharField(max_length=50, blank=True)
+    payment_note = models.CharField(max_length=200, blank=True, verbose_name='โอนชำระ')
+    terms = models.TextField(blank=True, verbose_name='เงื่อนไขการรับประกัน')
+    remark = models.TextField(blank=True)
+    total = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    source = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True, related_name='derived',
+                               help_text='The quotation or receipt this document was made from')
+    # Warranty letter
+    warranty_type = models.CharField(max_length=10, choices=WARRANTY_TYPES, blank=True)
+    product_text = models.CharField(max_length=300, blank=True, verbose_name='รุ่นสินค้า')
+    serial_no = models.CharField(max_length=100, blank=True)
+    activated_on = models.DateField(null=True, blank=True, verbose_name='วันที่เปิดใช้งานจริง')
+    warranty_months = models.PositiveSmallIntegerField(null=True, blank=True)
+    warranty_until = models.DateField(null=True, blank=True)
+    warranty_reason = models.TextField(blank=True)
+    # Audit trail
+    created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='shop_documents')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    updated_at = models.DateTimeField(auto_now=True)
+    printed_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    printed_at = models.DateTimeField(null=True, blank=True)
+    print_count = models.PositiveIntegerField(default=0)
+    cancelled_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'shop_documents'
+        ordering = ['-date', '-id']
+        constraints = [models.UniqueConstraint(fields=['shop', 'number'], name='uniq_shop_document_number')]
+        indexes = [models.Index(fields=['doc_type', 'date'])]
+
+    def __str__(self):
+        return f'{self.get_doc_type_display()} {self.number}'
+
+    @property
+    def is_warranty(self):
+        return self.doc_type == 'WARRANTY'
+
+    @property
+    def is_cancelled(self):
+        return self.status == 'CANCELLED'
+
+    @property
+    def search_text(self):
+        return ' '.join(filter(None, [self.number, self.customer_name, self.customer_phone, self.serial_no]))
+
+
+class ShopDocumentItem(models.Model):
+    document = models.ForeignKey(ShopDocument, on_delete=models.CASCADE, related_name='items')
+    product = models.ForeignKey(Product, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    product_name = models.CharField(max_length=300)
+    detail = models.CharField(max_length=300, blank=True, help_text='Second line: serial number etc.')
+    quantity = models.DecimalField(max_digits=10, decimal_places=2, default=1)
+    unit_price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    sort = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        db_table = 'shop_document_items'
+        ordering = ['sort', 'id']
+
+    def __str__(self):
+        return self.product_name

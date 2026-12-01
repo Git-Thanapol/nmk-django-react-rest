@@ -162,23 +162,44 @@ class TestPurchaseOrderCalculateTotals:
         # BUG NOTE: total_amount = subtotal + tax_amount = 100 + 7 = 107 (correct for tax_exclude)
         assert abs(po.total_amount - Decimal("107")) < Decimal("0.01")
 
-    def test_total_amount_tax_included_bug(self):
-        """
-        KNOWN BUG: When tax_include=True, total_amount = subtotal + tax_amount
-        This double-counts because tax is already inside subtotal.
-        Expected: total_amount == subtotal (107), Actual: total_amount > subtotal.
-        """
+    def test_total_amount_tax_included_equals_subtotal(self):
+        # Tax already inside subtotal — must not be added again
         po = PurchaseOrderFactory(tax_include=True, tax_percent=Decimal("7"))
         p = ProductFactory(company=po.company)
         PurchaseItemFactory(purchase_order=po, product=p, quantity=1, unit_cost=Decimal("107"))
         po.refresh_from_db()
-        # Document the current (buggy) behaviour so a future fix is caught by the test suite
-        # If tax_include=True and subtotal=107, correct total_amount should be 107
-        # but current code returns 107 + ~7 = ~114
-        assert po.total_amount > po.subtotal, (
-            "BUG: total_amount should equal subtotal when tax_include=True, "
-            "but it incorrectly adds extracted tax on top of subtotal."
-        )
+        assert po.total_amount == Decimal("107.00")
+
+    def test_tax_included_with_discount(self):
+        # TOTAL 28,000 − discount 1,000 = NET 27,000; PRE-VAT = 27,000 / 1.07
+        po = PurchaseOrderFactory(tax_include=True, tax_percent=Decimal("7"), discount_amount=Decimal("1000"))
+        p = ProductFactory(company=po.company)
+        PurchaseItemFactory(purchase_order=po, product=p, quantity=1, unit_cost=Decimal("28000"))
+        po.refresh_from_db()
+        assert po.subtotal == Decimal("28000.00")
+        assert po.total_amount == Decimal("27000.00")
+        assert po.tax_amount == Decimal("1766.36")
+        assert po.pre_vat_amount == Decimal("25233.64")
+
+    def test_tax_included_matches_vendor_invoice(self):
+        # Vendor tax invoice sample: 28,000 → PRE-VAT 26,168.22, VAT 1,831.78
+        po = PurchaseOrderFactory(tax_include=True, tax_percent=Decimal("7"))
+        p = ProductFactory(company=po.company)
+        PurchaseItemFactory(purchase_order=po, product=p, quantity=1, unit_cost=Decimal("28000"))
+        po.refresh_from_db()
+        assert po.pre_vat_amount == Decimal("26168.22")
+        assert po.tax_amount == Decimal("1831.78")
+        assert po.total_amount == Decimal("28000.00")
+
+    def test_tax_excluded_with_discount(self):
+        # PRE-VAT = 1,000 − 100 = 900; VAT 63; NET 963
+        po = PurchaseOrderFactory(tax_include=False, tax_percent=Decimal("7"), discount_amount=Decimal("100"))
+        p = ProductFactory(company=po.company)
+        PurchaseItemFactory(purchase_order=po, product=p, quantity=1, unit_cost=Decimal("1000"))
+        po.refresh_from_db()
+        assert po.pre_vat_amount == Decimal("900.00")
+        assert po.tax_amount == Decimal("63.00")
+        assert po.total_amount == Decimal("963.00")
 
     def test_item_count_property(self):
         po = PurchaseOrderFactory()
@@ -240,7 +261,7 @@ class TestInvoiceCalculateTotals:
         inv.refresh_from_db()
         assert inv.subtotal == Decimal("1000.00")
 
-    def test_grand_total_with_shipping_tax_included(self):
+    def test_grand_total_ignores_shipping(self):
         inv = InvoiceFactory(
             tax_include=True, tax_percent=Decimal("7"),
             shipping_cost=Decimal("50"), discount_amount=Decimal("0"),
@@ -248,8 +269,8 @@ class TestInvoiceCalculateTotals:
         p = ProductFactory(company=inv.company)
         InvoiceItemFactory(invoice=inv, product=p, quantity=1, unit_price=Decimal("1000"))
         inv.refresh_from_db()
-        # When tax_include=True: grand_total = subtotal + shipping - discount
-        assert inv.grand_total == Decimal("1050.00")
+        # Shipping is no longer billed on sales (ticket #8)
+        assert inv.grand_total == Decimal("1000.00")
 
     def test_grand_total_with_discount(self):
         inv = InvoiceFactory(
@@ -260,6 +281,15 @@ class TestInvoiceCalculateTotals:
         InvoiceItemFactory(invoice=inv, product=p, quantity=1, unit_price=Decimal("1000"))
         inv.refresh_from_db()
         assert inv.grand_total == Decimal("900.00")
+        # VAT is on the value after discount: 900 - 900/1.07 (ticket #17)
+        assert inv.tax_amount == Decimal("58.88")
+
+    def test_tax_excluded_discount_before_vat(self):
+        inv = InvoiceFactory(tax_include=False, tax_percent=Decimal("7"), discount_amount=Decimal("100"))
+        p = ProductFactory(company=inv.company)
+        InvoiceItemFactory(invoice=inv, product=p, quantity=1, unit_price=Decimal("1000"))
+        inv.refresh_from_db()
+        assert inv.tax_amount == Decimal("63.00") and inv.grand_total == Decimal("963.00")
 
     def test_profit_margin_property(self):
         po = PurchaseOrderFactory()

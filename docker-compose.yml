@@ -37,6 +37,7 @@ services:
     volumes:
       - static_volume:/app/staticfiles
       - media_volume:/app/media
+      - private_media_volume:/app/private_media
     networks:
       - nmk_network
     depends_on:
@@ -53,6 +54,8 @@ services:
     volumes:
       - ./docker/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
       - ./docker/nginx/certs:/etc/nginx/certs:ro
+      - ./docker/certbot/www:/var/www/certbot:ro
+      - ./docker/certbot/conf:/etc/letsencrypt:ro
       - static_volume:/app/staticfiles:ro
       - media_volume:/app/media:ro
     networks:
@@ -64,6 +67,7 @@ volumes:
   postgres_data:
   static_volume:
   media_volume:
+  private_media_volume:
 
 networks:
   nmk_network:

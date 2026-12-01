@@ -1,0 +1,360 @@
+{% extends 'base.html' %}
+{% load humanize %}
+{% block title %}เดินสเตทเม้นธนาคาร{% endblock %}
+{% block page_title %}เดินสเตทเม้นธนาคาร (Statement){% endblock %}
+
+{% block content %}
+<div class="container-fluid px-4 py-3">
+
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div class="text-muted small">อัปโหลด PDF / ZIP ได้ทีละหลายไฟล์ ระบบแยกเงินเข้า-ออก และข้ามรายการที่เคยอัปแล้วให้อัตโนมัติ</div>
+    <div class="d-flex gap-2">
+      <a href="{% url 'bank_account_list' %}" class="btn btn-sm btn-outline-secondary"><i class="bi bi-bank me-1"></i>บัญชีธนาคาร</a>
+      <button class="btn btn-sm btn-outline-secondary" data-bs-toggle="collapse" data-bs-target="#notesBox"><i class="bi bi-chat-left-text me-1"></i>นำเข้าหมายเหตุจากระบบเดิม</button>
+      <button class="btn btn-sm btn-primary" data-bs-toggle="collapse" data-bs-target="#uploadBox"><i class="bi bi-cloud-upload me-1"></i>อัปโหลด statement</button>
+    </div>
+  </div>
+
+  <div class="collapse {% if not page.paginator.count and not f.q %}show{% endif %}" id="uploadBox">
+    <form method="post" action="{% url 'bank_statement_upload' %}" enctype="multipart/form-data" class="card shadow-sm mb-3" id="uploadForm">
+      {% csrf_token %}
+      <div class="card-body">
+        <label for="stmtFiles" class="w-100 border border-2 border-dashed rounded-3 p-4 text-center bg-light" id="dropZone" style="border-style: dashed !important; cursor: pointer">
+          <i class="bi bi-file-earmark-pdf fs-1 text-danger"></i>
+          <div class="fw-semibold mt-1">ลากไฟล์ PDF หรือ ZIP มาวางที่นี่ หรือกดเพื่อเลือกไฟล์</div>
+          <div class="small text-muted">เลือกได้หลายไฟล์ หลายบัญชีพร้อมกัน · SCB, SCB นิติบุคคล, KBANK, BBL, TTB</div>
+          <div class="small text-primary mt-2" id="fileNames"></div>
+        </label>
+        <input type="file" name="files" id="stmtFiles" multiple accept=".pdf,.zip,application/pdf,application/zip" class="d-none">
+        <div class="row g-2 mt-2 align-items-end">
+          <div class="col-md-4">
+            <label class="form-label small mb-1">บัญชี</label>
+            <select name="account" class="form-select form-select-sm">
+              <option value="">ให้ระบบดูจากไฟล์เอง (แนะนำ)</option>
+              {% for a in accounts %}<option value="{{ a.pk }}">{{ a.name }} · {{ a.number_display }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small mb-1">รหัสผ่าน PDF <span class="text-muted">(ถ้าไฟล์ล็อกและยังไม่ได้บันทึกไว้)</span></label>
+            <input type="password" name="password" class="form-control form-control-sm" autocomplete="new-password">
+          </div>
+          <div class="col-md-4 d-grid">
+            <button class="btn btn-sm btn-success" id="uploadBtn"><i class="bi bi-upload me-1"></i>อ่านไฟล์และบันทึก</button>
+          </div>
+        </div>
+      </div>
+    </form>
+  </div>
+
+  <div class="collapse" id="notesBox">
+    <form method="post" action="{% url 'bank_notes_import' %}" enctype="multipart/form-data" class="card shadow-sm mb-3">
+      {% csrf_token %}
+      <div class="card-body row g-2 align-items-end">
+        <div class="col-md-6">
+          <label class="form-label small mb-1">ไฟล์ Excel ของชีทรวม (Account_Source, Date, Time, Amount, Balance, Note)</label>
+          <input type="file" name="notes_file" accept=".xlsx" class="form-control form-control-sm" required>
+        </div>
+        <div class="col-md-3">
+          <div class="form-check"><input class="form-check-input" type="checkbox" name="overwrite" id="noteOverwrite"><label class="form-check-label small" for="noteOverwrite">ทับหมายเหตุที่มีอยู่แล้ว</label></div>
+        </div>
+        <div class="col-md-3 d-grid"><button class="btn btn-sm btn-secondary"><i class="bi bi-upload me-1"></i>นำเข้าหมายเหตุ</button></div>
+        <div class="col-12 small text-muted">หมายเหตุของรายการที่ยังไม่ได้อัปโหลด statement จะถูกเก็บไว้ และใส่ให้เองเมื่ออัปโหลดไฟล์นั้น</div>
+      </div>
+    </form>
+  </div>
+
+  {% if results %}
+  <div class="card shadow-sm mb-3 border-primary">
+    <div class="card-header bg-primary bg-opacity-10 fw-semibold">ผลการอ่านไฟล์ล่าสุด</div>
+    <div class="table-responsive">
+      <table class="table table-sm mb-0 align-middle small">
+        <thead><tr><th>ไฟล์</th><th>บัญชี</th><th>ช่วงวันที่</th><th class="text-end">รายการในไฟล์</th><th class="text-end">เพิ่มใหม่</th><th class="text-end">ซ้ำ (ข้าม)</th><th>หมายเหตุ</th></tr></thead>
+        <tbody>
+        {% for r in results %}
+          <tr class="{% if not r.ok %}table-danger{% elif r.warnings %}table-warning{% endif %}">
+            <td>{{ r.name }}</td>
+            <td>{% if r.account_id %}<a href="?account={{ r.account_id }}">{{ r.account }}</a>{% if r.created %} <span class="badge bg-info">บัญชีใหม่</span>{% endif %}{% endif %}</td>
+            <td>{{ r.period }}</td>
+            <td class="text-end">{{ r.rows|intcomma }}</td>
+            <td class="text-end fw-semibold text-success">{{ r.new|intcomma }}</td>
+            <td class="text-end text-muted">{{ r.dup|intcomma }}</td>
+            <td>
+              {% if not r.ok %}<i class="bi bi-x-circle text-danger"></i> {{ r.error }}
+              {% elif r.already %}<span class="text-muted">ไฟล์นี้เคยอัปโหลดแล้ว</span>
+              {% else %}{% for w in r.warnings %}<div><i class="bi bi-exclamation-triangle text-warning"></i> {{ w }}</div>{% empty %}<i class="bi bi-check-circle text-success"></i> ยอดตรง{% endfor %}{% if r.notes %}<div class="text-muted">ใส่หมายเหตุที่รอไว้ {{ r.notes }} รายการ</div>{% endif %}{% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+
+  <form method="get" class="card shadow-sm mb-3">
+    <div class="card-body row g-2 align-items-end">
+      <div class="col-md-2">
+        <label class="form-label small mb-1">ตั้งแต่วันที่</label>
+        <input type="date" name="date_from" value="{{ f.date_from }}" class="form-control form-control-sm">
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small mb-1">ถึงวันที่</label>
+        <input type="date" name="date_to" value="{{ f.date_to }}" class="form-control form-control-sm">
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small mb-1">ประเภท</label>
+        <select name="type" class="form-select form-select-sm">
+          <option value="">ทั้งหมด</option>
+          <option value="IN" {% if f.type == 'IN' %}selected{% endif %}>เฉพาะเงินเข้า</option>
+          <option value="OUT" {% if f.type == 'OUT' %}selected{% endif %}>เฉพาะเงินออก</option>
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small mb-1">บัญชี</label>
+        <select name="account" class="form-select form-select-sm">
+          <option value="">ทุกบัญชี</option>
+          {% for a in accounts %}<option value="{{ a.pk }}" {% if f.account == a.pk|stringformat:"s" %}selected{% endif %}>{{ a.name }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small mb-1">บริษัท</label>
+        <select name="company" class="form-select form-select-sm">
+          <option value="">ทุกบริษัท</option>
+          {% for c in companies %}<option value="{{ c.pk }}" {% if f.company == c.pk|stringformat:"s" %}selected{% endif %}>{{ c }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small mb-1">หมายเหตุ</label>
+        <select name="noted" class="form-select form-select-sm">
+          <option value="">ทั้งหมด</option>
+          <option value="0" {% if f.noted == '0' %}selected{% endif %}>ยังไม่มีหมายเหตุ</option>
+          <option value="1" {% if f.noted == '1' %}selected{% endif %}>มีหมายเหตุแล้ว</option>
+        </select>
+      </div>
+      <div class="col-md-8">
+        <label class="form-label small mb-1">ค้นหา (ข้อความ / ยอดเงิน)</label>
+        <input type="text" name="q" value="{{ f.q }}" class="form-control form-control-sm" placeholder="เช่น Shopee, โอนเงิน, 464,000.00">
+      </div>
+      <div class="col-md-2 d-grid"><button class="btn btn-sm btn-primary"><i class="bi bi-search me-1"></i>ค้นหา</button></div>
+      <div class="col-md-2 d-grid"><a href="?" class="btn btn-sm btn-outline-secondary">ล้าง</a></div>
+    </div>
+  </form>
+
+  <div class="row g-2 mb-3">
+    <div class="col-6 col-md-3"><div class="card shadow-sm"><div class="card-body py-2"><div class="small text-muted">จำนวนรายการ</div><div class="fs-5 fw-semibold">{{ totals.n|intcomma }}</div></div></div></div>
+    <div class="col-6 col-md-3"><div class="card shadow-sm"><div class="card-body py-2"><div class="small text-muted">เงินเข้ารวม</div><div class="fs-5 fw-semibold text-success">{{ totals.dep|default:0|floatformat:2|intcomma }}</div></div></div></div>
+    <div class="col-6 col-md-3"><div class="card shadow-sm"><div class="card-body py-2"><div class="small text-muted">เงินออกรวม</div><div class="fs-5 fw-semibold text-danger">{{ totals.wd|default:0|floatformat:2|intcomma }}</div></div></div></div>
+    <div class="col-6 col-md-3"><div class="card shadow-sm"><div class="card-body py-2 d-flex gap-2 align-items-center h-100">
+      <button type="button" class="btn btn-sm btn-outline-danger flex-fill" data-bs-toggle="modal" data-bs-target="#pdfModal"><i class="bi bi-file-earmark-pdf me-1"></i>PDF</button>
+      <a href="?{{ params }}{% if params %}&{% endif %}export=xlsx" class="btn btn-sm btn-outline-success flex-fill"><i class="bi bi-file-earmark-excel me-1"></i>Excel</a>
+    </div></div></div>
+  </div>
+  {% if not account %}<div class="small text-muted mb-2"><i class="bi bi-info-circle me-1"></i>เลือกบัญชีในตัวกรองเพื่อดูยอดยกมา · ปุ่ม PDF จะให้เลือกบัญชีและเดือนก่อนดาวน์โหลด</div>{% endif %}
+
+  <div class="card shadow-sm">
+    <div class="table-responsive" style="max-height: 75vh">
+      <table class="table table-sm table-hover mb-0 align-middle small" id="stmtTable">
+        <thead class="table-light" style="position: sticky; top: 0; z-index: 2">
+          <tr>
+            <th>วันที่</th><th>เวลา</th><th>สถานะ</th><th class="text-end">ยอดเงินออก</th><th class="text-end">ยอดเงินเข้า</th>
+            <th class="text-end">คงเหลือ</th><th>คำอธิบาย</th><th>ช่องทาง</th>{% if not account %}<th>บัญชี</th>{% endif %}<th style="min-width: 200px">หมายเหตุ</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% if bf is not None %}
+          <tr class="table-secondary fw-semibold"><td colspan="5">ยอดยกมา</td><td class="text-end">{{ bf|floatformat:2|intcomma }}</td><td colspan="3"></td></tr>
+          {% endif %}
+          {% for t in page %}
+          <tr>
+            <td class="text-nowrap">{{ t.date|date:"d/m/Y" }}</td>
+            <td class="text-muted">{{ t.time|time:"H:i"|default:"" }}</td>
+            <td><span class="badge bg-light text-dark border">{{ t.code }}</span></td>
+            <td class="text-end text-danger fw-semibold text-nowrap">{% if t.withdrawal is not None %}{{ t.withdrawal|floatformat:2|intcomma }}{% else %}-{% endif %}</td>
+            <td class="text-end text-success fw-semibold text-nowrap">{% if t.deposit is not None %}{{ t.deposit|floatformat:2|intcomma }}{% else %}-{% endif %}</td>
+            <td class="text-end text-nowrap">{{ t.balance|floatformat:2|intcomma }}</td>
+            <td style="max-width: 320px">{{ t.description }}</td>
+            <td class="text-muted text-nowrap">{{ t.channel }}</td>
+            {% if not account %}<td class="text-muted"><a href="?{{ params }}&account={{ t.account_id }}" class="text-reset">{{ t.account.name }}</a></td>{% endif %}
+            <td>
+              <div class="input-group input-group-sm">
+                <input type="text" class="form-control note-input" value="{{ t.note }}" data-url="{% url 'bank_statement_note' t.pk %}" placeholder="เพิ่มหมายเหตุ..." maxlength="500">
+                <button type="button" class="btn btn-outline-secondary find-doc" data-url="{% url 'bank_statement_candidates' t.pk %}" data-title="{{ t.date|date:'d/m/Y' }} {% if t.withdrawal is not None %}เงินออก {{ t.withdrawal|floatformat:2|intcomma }}{% else %}เงินเข้า {{ t.deposit|floatformat:2|intcomma }}{% endif %}" title="หาเอกสารที่ยอดใกล้เคียง"><i class="bi bi-search"></i></button>
+              </div>
+            </td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="10" class="text-center text-muted py-4">ยังไม่มีรายการ — อัปโหลดไฟล์ statement ด้านบน</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if page.has_other_pages %}
+    <div class="card-footer d-flex justify-content-between align-items-center small">
+      <span>หน้า {{ page.number }} / {{ page.paginator.num_pages }}</span>
+      <div class="btn-group btn-group-sm">
+        {% if page.has_previous %}<a class="btn btn-outline-secondary" href="?{{ params }}&page={{ page.previous_page_number }}">ก่อนหน้า</a>{% endif %}
+        {% if page.has_next %}<a class="btn btn-outline-secondary" href="?{{ params }}&page={{ page.next_page_number }}">ถัดไป</a>{% endif %}
+      </div>
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+<div class="modal fade" id="pdfModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog">
+    <form method="get" class="modal-content" id="pdfForm">
+      <input type="hidden" name="export" value="pdf">
+      <input type="hidden" name="date_from" id="pdfFrom"><input type="hidden" name="date_to" id="pdfTo">
+      {% if f.type %}<input type="hidden" name="type" value="{{ f.type }}">{% endif %}
+      {% if f.q %}<input type="hidden" name="q" value="{{ f.q }}">{% endif %}
+      {% if f.noted %}<input type="hidden" name="noted" value="{{ f.noted }}">{% endif %}
+      <div class="modal-header py-2"><h6 class="modal-title">ดาวน์โหลดสรุปรายงาน PDF</h6><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+      <div class="modal-body row g-2">
+        <div class="col-12">
+          <label class="form-label small mb-1">บัญชี</label>
+          <select name="account" class="form-select form-select-sm" required>
+            <option value="">- เลือกบัญชี -</option>
+            {% for a in accounts %}<option value="{{ a.pk }}" {% if f.account == a.pk|stringformat:"s" %}selected{% endif %}>{{ a.name }} · {{ a.number_display }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="col-7">
+          <label class="form-label small mb-1">เดือน</label>
+          <select id="pdfMonth" class="form-select form-select-sm">
+            <option value="1">มกราคม</option><option value="2">กุมภาพันธ์</option><option value="3">มีนาคม</option><option value="4">เมษายน</option>
+            <option value="5">พฤษภาคม</option><option value="6">มิถุนายน</option><option value="7">กรกฎาคม</option><option value="8">สิงหาคม</option>
+            <option value="9">กันยายน</option><option value="10">ตุลาคม</option><option value="11">พฤศจิกายน</option><option value="12">ธันวาคม</option>
+          </select>
+        </div>
+        <div class="col-5">
+          <label class="form-label small mb-1">ปี (พ.ศ.)</label>
+          <input type="number" id="pdfYear" class="form-control form-control-sm" min="2500" max="2700">
+        </div>
+        <div class="col-12 form-text">รายงานจะเป็น "ประจำเดือน" ของเดือนที่เลือก{% if f.date_from or f.date_to %} · ขณะนี้ตัวกรองวันที่เป็น {{ f.date_from }} – {{ f.date_to }} กด "ใช้ช่วงวันที่ตามตัวกรอง" เพื่อใช้ช่วงนั้นแทน{% endif %}</div>
+      </div>
+      <div class="modal-footer py-2">
+        {% if f.date_from or f.date_to %}<button type="submit" class="btn btn-sm btn-outline-secondary me-auto" id="pdfUseFilter">ใช้ช่วงวันที่ตามตัวกรอง</button>{% endif %}
+        <button type="button" class="btn btn-sm btn-light" data-bs-dismiss="modal">ยกเลิก</button>
+        <button type="submit" class="btn btn-sm btn-danger"><i class="bi bi-file-earmark-pdf me-1"></i>โหลดรายงาน</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="modal fade" id="docModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header py-2">
+        <h6 class="modal-title">หาเอกสารที่ยอดใกล้เคียง · <span id="docTitle"></span></h6>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="d-flex align-items-center gap-2 mb-2 small">
+          <span>ยอดต่างไม่เกิน</span>
+          <select id="docTol" class="form-select form-select-sm w-auto">
+            <option value="0">ตรงเป๊ะ</option><option value="1">±1%</option><option value="5" selected>±5%</option><option value="10">±10%</option>
+          </select>
+          <span class="text-muted">และวันที่ห่างไม่เกิน 60 วัน · เงินออกค้นจากใบสั่งซื้อและรายจ่าย เงินเข้าค้นจากใบขาย</span>
+        </div>
+        <table class="table table-sm table-hover small mb-0">
+          <thead class="table-light"><tr><th>ประเภท</th><th>เลขที่เอกสาร</th><th>วันที่</th><th>คู่ค้า</th><th>บริษัท</th><th class="text-end">ยอดเอกสาร</th><th class="text-end">ต่าง</th><th></th></tr></thead>
+          <tbody id="docRows"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  const input = document.getElementById('stmtFiles');
+  const zone = document.getElementById('dropZone');
+  const names = document.getElementById('fileNames');
+  const show = () => { names.textContent = Array.from(input.files).map(f => f.name).join(', '); };
+  input.addEventListener('change', show);
+  ['dragover', 'dragenter'].forEach(e => zone.addEventListener(e, ev => { ev.preventDefault(); zone.classList.add('border-primary'); }));
+  ['dragleave', 'drop'].forEach(e => zone.addEventListener(e, ev => { ev.preventDefault(); zone.classList.remove('border-primary'); }));
+  zone.addEventListener('drop', ev => { input.files = ev.dataTransfer.files; show(); });
+  document.getElementById('uploadForm').addEventListener('submit', ev => {
+    if (!input.files.length) { ev.preventDefault(); alert('กรุณาเลือกไฟล์'); return; }
+    const btn = document.getElementById('uploadBtn');
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>กำลังอ่านไฟล์...';
+  });
+
+  const csrf = document.querySelector('[name=csrfmiddlewaretoken]').value;
+  const saveNote = (el) => {
+      el.classList.remove('is-valid', 'is-invalid');
+      const body = new FormData();
+      body.append('note', el.value);
+      fetch(el.dataset.url, { method: 'POST', body, headers: { 'X-CSRFToken': csrf } })
+        .then(r => r.ok ? r.json() : Promise.reject())
+        .then(d => { el.value = d.note; el.classList.add('is-valid'); setTimeout(() => el.classList.remove('is-valid'), 1500); })
+        .catch(() => el.classList.add('is-invalid'));
+  };
+  document.querySelectorAll('.note-input').forEach(el => {
+    el.addEventListener('change', () => saveNote(el));
+    el.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); el.blur(); } });
+  });
+
+  // PDF: pick an account and a month; the month becomes the date range
+  const pdfForm = document.getElementById('pdfForm');
+  const pdfMonth = document.getElementById('pdfMonth'), pdfYear = document.getElementById('pdfYear');
+  const filterFrom = '{{ f.date_from }}';
+  const base = filterFrom ? new Date(filterFrom) : new Date();
+  pdfMonth.value = base.getMonth() + 1;
+  pdfYear.value = base.getFullYear() + 543;
+  let useFilter = false;
+  const useFilterBtn = document.getElementById('pdfUseFilter');
+  if (useFilterBtn) useFilterBtn.addEventListener('click', () => { useFilter = true; });
+  pdfForm.addEventListener('submit', () => {
+    if (useFilter) {
+      document.getElementById('pdfFrom').value = '{{ f.date_from }}';
+      document.getElementById('pdfTo').value = '{{ f.date_to }}';
+      useFilter = false;
+      return;
+    }
+    const y = parseInt(pdfYear.value, 10) - 543, m = parseInt(pdfMonth.value, 10);
+    const last = new Date(y, m, 0).getDate();
+    const mm = String(m).padStart(2, '0');
+    document.getElementById('pdfFrom').value = `${y}-${mm}-01`;
+    document.getElementById('pdfTo').value = `${y}-${mm}-${String(last).padStart(2, '0')}`;
+  });
+
+  // Find documents whose total is close to the row amount; picking one puts its number in the note
+  const docModal = new bootstrap.Modal(document.getElementById('docModal'));
+  const docRows = document.getElementById('docRows');
+  const docTol = document.getElementById('docTol');
+  let currentBtn = null;
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]));
+  const loadDocs = () => {
+    docRows.innerHTML = '<tr><td colspan="8" class="text-center text-muted py-3"><span class="spinner-border spinner-border-sm me-1"></span>กำลังค้นหา...</td></tr>';
+    fetch(currentBtn.dataset.url + '?tol=' + docTol.value).then(r => r.json()).then(d => {
+      if (!d.rows.length) { docRows.innerHTML = '<tr><td colspan="8" class="text-center text-muted py-3">ไม่พบเอกสารที่ยอดใกล้เคียง ' + esc(d.amount) + '</td></tr>'; return; }
+      docRows.innerHTML = d.rows.map(c => `<tr class="${c.exact ? 'table-success' : ''}">
+        <td>${esc(c.label)}</td><td><a href="${esc(c.url)}" target="_blank">${esc(c.number)}</a></td><td>${esc(c.date)}</td>
+        <td>${esc(c.party)}</td><td class="text-muted">${esc(c.company)}</td><td class="text-end">${esc(c.total)}</td>
+        <td class="text-end ${c.exact ? 'text-success fw-semibold' : 'text-muted'}">${c.exact ? 'ตรง' : esc(c.diff)}</td>
+        <td class="text-end"><button type="button" class="btn btn-sm btn-primary pick-doc" data-number="${esc(c.number)}">ใส่ในหมายเหตุ</button></td></tr>`).join('');
+    }).catch(() => { docRows.innerHTML = '<tr><td colspan="8" class="text-danger text-center py-3">ค้นหาไม่สำเร็จ</td></tr>'; });
+  };
+  document.querySelectorAll('.find-doc').forEach(btn => btn.addEventListener('click', () => {
+    currentBtn = btn;
+    document.getElementById('docTitle').textContent = btn.dataset.title;
+    docModal.show();
+    loadDocs();
+  }));
+  docTol.addEventListener('change', loadDocs);
+  docRows.addEventListener('click', ev => {
+    const b = ev.target.closest('.pick-doc');
+    if (!b) return;
+    const input = currentBtn.closest('.input-group').querySelector('.note-input');
+    const cur = input.value.trim();
+    if (!cur.includes(b.dataset.number)) input.value = cur ? cur + ' / ' + b.dataset.number : b.dataset.number;
+    saveNote(input);
+    docModal.hide();
+  });
+})();
+</script>
+{% endblock %}

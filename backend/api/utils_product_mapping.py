@@ -39,6 +39,10 @@ def resolve_product(platform_name, row_data):
     elif platform_name == 'Lazada':
         search_key = str(row_data.get('sku', '')).strip()
 
+    elif platform_name == 'Amaze':
+        # Seller SKU ID: the SKU name is the same for every storage variant (ticket #31)
+        search_key = str(row_data.get('sku', '')).strip()
+
     # Fallback: If no specific key found, try item name
     if not search_key: 
         search_key = str(row_data.get('item_name', '')).strip()

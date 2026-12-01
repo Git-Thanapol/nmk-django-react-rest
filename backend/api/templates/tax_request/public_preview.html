@@ -1,0 +1,36 @@
+{% extends "tax_request/public_base.html" %}
+
+{% block body %}
+<div class="card">
+  <div class="card-body p-4">
+    <div class="alert alert-warning mb-4" style="font-size: 1.05rem;">
+      กรุณาตรวจสอบข้อมูลให้ถูกต้องก่อนยืนยัน ข้อมูลนี้จะพิมพ์ลงในใบกำกับภาษี
+    </div>
+
+    <table class="table table-borderless mb-4" style="font-size: 1.05rem;">
+      <tbody>
+        <tr><th class="text-muted fw-normal" style="width: 42%;">ประเภท</th><td>{{ req.get_customer_type_display }}</td></tr>
+        <tr><th class="text-muted fw-normal">ชื่อ / นามบริษัท</th><td class="fw-semibold">{{ req.name }}</td></tr>
+        <tr><th class="text-muted fw-normal">เลขประจำตัวผู้เสียภาษี</th><td class="fw-semibold">{{ req.tax_id }}</td></tr>
+        {% if req.customer_type == 'COMPANY' %}
+        <tr><th class="text-muted fw-normal">สำนักงานใหญ่ / สาขา</th><td>{{ req.branch_label }}</td></tr>
+        {% endif %}
+        <tr><th class="text-muted fw-normal">เบอร์โทรที่ติดต่อได้</th><td>{{ req.phone }}</td></tr>
+        <tr><th class="text-muted fw-normal">E-mail</th><td>{{ req.email }}</td></tr>
+        <tr><th class="text-muted fw-normal">ที่อยู่</th><td>{{ req.full_address }}</td></tr>
+        <tr><th class="text-muted fw-normal">ช่องทางการสั่งซื้อ</th><td>{{ req.channel.name }}</td></tr>
+        <tr><th class="text-muted fw-normal">หมายเลขออเดอร์</th><td class="fw-semibold">{{ req.order_id }}</td></tr>
+      </tbody>
+    </table>
+
+    <form method="post">
+      {% csrf_token %}
+      {% for field in form %}{{ field.as_hidden }}{% endfor %}
+      <div class="d-flex gap-3">
+        <button type="submit" name="action" value="edit" class="btn btn-outline-secondary btn-lg flex-fill">แก้ไขข้อมูล</button>
+        <button type="submit" name="action" value="confirm" class="btn btn-success btn-lg flex-fill">ยืนยันส่งข้อมูล</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}

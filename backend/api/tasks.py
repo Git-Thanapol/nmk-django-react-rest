@@ -6,7 +6,8 @@ from datetime import datetime
 from openpyxl.styles import Font, PatternFill
 
 # Import your existing logic
-from .utils_processors import process_tiktok_orders, process_shopee_orders, process_lazada_orders
+from .utils_processors import (process_tiktok_orders, process_shopee_orders, process_lazada_orders,
+                               process_amaze_orders)
 from .utils_import_core import universal_invoice_import
 from .models import ImportLog, Company
 
@@ -31,6 +32,9 @@ def run_import_background(log_id, file_path, company_id, user_id, platform):
         elif platform == 'lazada':
             header_df, items_df = process_lazada_orders(file_path)
             target_platform_name = 'Lazada'
+        elif platform == 'amaze':
+            header_df, items_df = process_amaze_orders(file_path)
+            target_platform_name = 'Amaze'
 
         # 3. Run Universal Import
         result = universal_invoice_import(
@@ -90,7 +94,62 @@ def run_import_background(log_id, file_path, company_id, user_id, platform):
 
     finally:
         log.save()
+        # New orders may answer customer tax invoice requests that were waiting
+        try:
+            from .utils_tax_request import rematch_open_requests
+            rematch_open_requests()
+        except Exception as e:
+            print(f"Tax request re-match failed: {e}")
         # Clean up temp file
         import os
         if os.path.exists(file_path):
             os.remove(file_path)
+
+def run_purchase_pdf_import(log_id, files, company_id, user_id):
+    """
+    Read each uploaded purchase PDF with AI and create PENDING_REVIEW orders.
+    files: [(temp_path, original_name), ...]. Results go to ImportLog.details.
+    """
+    import os
+    from django.contrib.auth.models import User
+    from django.core.files import File
+    from .utils_purchase_pdf import process_pdf
+
+    log = ImportLog.objects.get(id=log_id)
+    log.status = 'PROCESSING'
+    log.total_records = len(files)
+    log.save()
+
+    try:
+        company = Company.objects.get(id=company_id)
+        user = User.objects.get(id=user_id)
+        for path, name in files:
+            try:
+                with open(path, 'rb') as fh:
+                    pdf_bytes = fh.read()
+                    fh.seek(0)
+                    entry = process_pdf(company, user, pdf_bytes, File(fh, name=name))
+            except Exception as e:
+                entry = {'status': 'FAILED', 'message': f'เกิดข้อผิดพลาด: {e}'}
+            finally:
+                if os.path.exists(path):
+                    os.remove(path)
+
+            entry['file'] = name
+            log.details = log.details + [entry]
+            if entry['status'] == 'CREATED':
+                log.success_count += 1
+            else:
+                log.failed_count += 1
+            log.save()
+
+        log.status = 'COMPLETED_WITH_ERRORS' if log.failed_count else 'COMPLETED'
+    except Exception as e:
+        log.status = 'FAILED'
+        log.details = log.details + [{'file': '-', 'status': 'FAILED', 'message': str(e)}]
+        print(f"Purchase PDF import failed: {e}")
+    finally:
+        log.save()
+        for path, _ in files:
+            if os.path.exists(path):
+                os.remove(path)

@@ -1,0 +1,90 @@
+{% load static %}
+{% load humanize %}
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <title>สรุปรายงานการเดินบัญชี</title>
+    <style>
+        @font-face {
+            font-family: 'Sarabun';
+            src: url('{% static "fonts/Sarabun-Regular.ttf" %}');
+        }
+        @page {
+            size: A4 landscape; margin: 30mm 6mm 10mm;
+            @top-center { content: element(head); width: 100%; }
+            @bottom-right { content: "หน้าที่ " counter(page) " / " counter(pages); font-family: 'Sarabun'; font-size: 9px; font-weight: bold; color: #64748b; }
+            @bottom-left { content: "พิมพ์เมื่อ {{ printed }}"; font-family: 'Sarabun'; font-size: 7px; color: #94a3b8; }
+        }
+        body { font-family: 'Sarabun', sans-serif; font-size: 8px; color: #1f2937; margin: 0; }
+        .head { position: running(head); text-align: center; padding-top: 4mm; }
+        .title { font-size: 15px; font-weight: bold; color: #17365d; }
+        .sub { font-size: 8.5px; color: #475569; margin-top: 1mm; }
+        table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+        thead { display: table-header-group; }
+        tr { page-break-inside: avoid; }
+        th, td { border: 0.4pt solid #cbd5e1; padding: 1.5px 2.5px; vertical-align: top; line-height: 1.35; }
+        th { background: #1e3a5f; color: #fff; font-weight: bold; text-align: center; font-size: 8.5px; }
+        tbody tr:nth-child(even) td { background: #f8fafc; }
+        .c { text-align: center; }
+        .r { text-align: right; white-space: nowrap; }
+        .out { color: #be123c; }
+        .in { color: #047857; }
+        .bf td, .sum td { font-weight: bold; background: #eef2f7 !important; }
+    </style>
+</head>
+<body>
+    <div class="head">
+        <div class="title">สรุปรายงานการเดินบัญชี {{ account.name }} {{ period }}</div>
+        <div class="sub">
+            {{ bank }} เลขที่ {{ account.number_display }}{% if account.owner_name %} · {{ account.owner_name }}{% endif %}
+        </div>
+        <div class="sub">
+            จำนวนรายการรวม {{ count|intcomma }} รายการ &nbsp;|&nbsp; เงินเข้ารวม {{ dep|floatformat:2|intcomma }}
+            &nbsp;|&nbsp; เงินออกรวม {{ wd|floatformat:2|intcomma }}
+            &nbsp;|&nbsp; ยอดคงเหลือปลายรายการ {{ end|floatformat:2|intcomma }}
+        </div>
+    </div>
+
+    <table>
+        <colgroup>
+            <col style="width: 6.5%"><col style="width: 4.5%"><col style="width: 8%">
+            <col style="width: 8.5%"><col style="width: 8.5%"><col style="width: 9%">
+            <col style="width: 25%"><col style="width: 10%"><col style="width: 20%">
+        </colgroup>
+        <thead>
+            <tr>
+                <th>วันที่</th><th>เวลา</th><th>สถานะ</th><th>ยอดเงินออก</th><th>ยอดเงินเข้า</th><th>คงเหลือ</th>
+                <th>คำอธิบาย</th><th>ช่องทาง</th><th>หมายเหตุ</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% if bf is not None %}
+            <tr class="bf"><td colspan="5">ยอดยกมา</td><td class="r">{{ bf|floatformat:2|intcomma }}</td><td colspan="3"></td></tr>
+            {% endif %}
+            {% for row in rows %}{% with r=row.r %}
+            <tr>
+                <td class="c">{{ row.date }}</td>
+                <td class="c">{{ r.time|time:"H:i"|default:"-" }}</td>
+                <td>{{ r.code|default:"-" }}</td>
+                <td class="r out">{% if r.withdrawal is not None %}{{ r.withdrawal|floatformat:2|intcomma }}{% else %}-{% endif %}</td>
+                <td class="r in">{% if r.deposit is not None %}{{ r.deposit|floatformat:2|intcomma }}{% else %}-{% endif %}</td>
+                <td class="r">{{ r.balance|floatformat:2|intcomma }}</td>
+                <td>{{ r.description|default:"-" }}</td>
+                <td>{{ r.channel|default:"-" }}</td>
+                <td>{{ r.note|default:"-" }}</td>
+            </tr>
+            {% endwith %}{% empty %}
+            <tr><td colspan="9" class="c">ไม่มีรายการในช่วงที่เลือก</td></tr>
+            {% endfor %}
+            <tr class="sum">
+                <td colspan="3" class="r">รวม {{ count|intcomma }} รายการ</td>
+                <td class="r">{{ wd|floatformat:2|intcomma }}</td>
+                <td class="r">{{ dep|floatformat:2|intcomma }}</td>
+                <td class="r">{{ end|floatformat:2|intcomma }}</td>
+                <td colspan="3"></td>
+            </tr>
+        </tbody>
+    </table>
+</body>
+</html>

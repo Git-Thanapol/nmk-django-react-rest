@@ -1,0 +1,141 @@
+{% load humanize %}
+{% load report_tags %}
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<title>{{ doc.get_doc_type_display }} {{ doc.number }}</title>
+<style>
+  /* Half-A4 (A5 portrait) form laid out as the client specified (ticket #25, round 4):
+     logo centred 0.5 cm from the top edge → title → blank → shop name + address → customer box left,
+     number/date right → item table with 6 fixed rows → total → 3 warranty terms → customer | shop signatures.
+     Every block has a fixed height so each page looks identical however little is filled in. */
+  @page {
+    size: A5; margin: 5mm 9mm 7mm;
+    @bottom-right { content: "หน้า " counter(page) " / " counter(pages); font-family: 'Sarabun'; font-size: 7px; color: #888; }
+    @bottom-left { content: "{{ doc.number }}  พิมพ์เมื่อ {{ printed }}"; font-family: 'Sarabun'; font-size: 7px; color: #aaa; }
+  }
+  body { font-family: 'Sarabun', sans-serif; font-size: 11px; color: #111; margin: 0; line-height: 1.25; }
+  .page { page-break-after: always; }
+  .page:last-child { page-break-after: auto; }
+  .head { text-align: center; }
+  .logo-box { height: 17mm; line-height: 0; }
+  .logo-box img { max-height: 17mm; max-width: 40mm; }
+  .title { font-size: 17px; font-weight: bold; color: #203764; height: 8mm; line-height: 8mm; margin-top: 2mm; }
+  .shop { height: 15mm; margin-top: 3mm; }
+  .shop .name { font-size: 14px; font-weight: bold; line-height: 6mm; }
+  .shop div { line-height: 4.5mm; overflow: hidden; font-size: 10.5px; }
+  .meta { width: 100%; border-collapse: collapse; margin-top: 3mm; table-layout: fixed; }
+  .meta td { padding: 0 2px; vertical-align: bottom; height: 5.5mm; line-height: 1.15; overflow: hidden; white-space: nowrap; }
+  .meta td.lbl { white-space: nowrap; color: #333; }
+  .meta td.fill { border-bottom: 0.5pt dotted #999; }
+  .meta td.addr { vertical-align: top; padding-top: 1mm; }
+  .meta td .clip { display: block; height: 8.8mm; font-size: 10px; white-space: normal; line-height: 4.4mm; overflow: hidden; }
+  table.items { width: 100%; border-collapse: collapse; margin-top: 2.5mm; table-layout: fixed; }
+  .items th { background: #335593; color: #fff; border: 0.6pt solid #335593; padding: 0 2px; font-size: 10.5px; line-height: 1.1; height: 8mm; white-space: nowrap; overflow: hidden; text-align: center; vertical-align: middle; }
+  .items th .en { display: block; font-size: 7px; font-weight: normal; color: #dfe6f5; }
+  .items td { border: 0.6pt solid #444; padding: 0 3px; height: 9mm; font-size: 11px; vertical-align: top; overflow: hidden; }
+  .items td .n { display: block; height: 4.8mm; line-height: 4.8mm; white-space: nowrap; overflow: hidden; }
+  .items td .n.name { font-size: 10.5px; letter-spacing: -0.1px; }
+  .items td .d { display: block; height: 4mm; line-height: 4mm; font-size: 9.5px; color: #444; white-space: nowrap; overflow: hidden; }
+  .items tfoot td { height: 6.5mm; line-height: 6.5mm; font-weight: bold; background: #eef2fa; vertical-align: middle; }
+  .c { text-align: center; } .r { text-align: right; }
+  .words { height: 5mm; line-height: 5mm; font-size: 10.5px; color: #333; text-align: right; }
+  .terms { margin-top: 2mm; height: 19mm; overflow: hidden; font-size: 10.5px; }
+  .terms .t { font-weight: bold; color: #203764; height: 5mm; line-height: 5mm; }
+  .terms pre { font-family: 'Sarabun'; white-space: pre-wrap; margin: 0; line-height: 4.6mm; }
+  .sig { width: 100%; margin-top: 3mm; border-collapse: collapse; table-layout: fixed; }
+  .sig td { width: 50%; text-align: center; vertical-align: bottom; }
+  .sig .line { display: block; width: 46mm; margin: 0 auto; border-bottom: 0.6pt solid #333; height: 12mm; position: relative; }
+  .sig img { max-height: 11mm; max-width: 40mm; position: absolute; bottom: 0.5mm; left: 0; right: 0; margin: auto; }
+  .sig .cap { font-weight: bold; height: 5mm; line-height: 5mm; }
+  .sig .who { font-size: 10px; color: #333; height: 4.5mm; line-height: 4.5mm; white-space: nowrap; overflow: hidden; }
+  .cancel { position: fixed; top: 80mm; left: 0; right: 0; text-align: center; font-size: 44px; color: rgba(220,38,38,0.25); transform: rotate(-20deg); font-weight: bold; }
+</style>
+</head>
+<body>
+{% if doc.is_cancelled %}<div class="cancel">ยกเลิก / CANCELLED</div>{% endif %}
+
+{% for pg in pages %}
+<div class="page">
+  <div class="head">
+    <div class="logo-box">{% if logo %}<img src="{{ logo }}">{% endif %}</div>
+    <div class="title">{% if doc.doc_type == 'QUOTATION' %}ใบเสนอราคา Quotation{% else %}ใบเสร็จรับเงิน Receipt{% endif %}</div>
+    <div class="shop">
+      <div class="name">{{ shop.name }}</div>
+      <div>{{ shop.address }}</div>
+      <div>โทร : {{ shop.phone }}{% if shop.email %} &nbsp; E-mail : {{ shop.email }}{% endif %}</div>
+    </div>
+  </div>
+
+  <table class="meta">
+    <colgroup><col style="width: 15mm"><col><col style="width: 6mm"><col style="width: 15mm"><col style="width: 30mm"></colgroup>
+    <tr>
+      <td class="lbl">นามลูกค้า :</td><td class="fill">{{ doc.customer_name|default:"&nbsp;" }}</td>
+      <td></td><td class="lbl">เลขที่ :</td><td class="fill">{{ doc.number }}</td>
+    </tr>
+    <tr>
+      <td class="lbl addr">ที่อยู่ :</td><td class="fill addr"><span class="clip">{{ doc.customer_address|default:"&nbsp;"|linebreaksbr }}</span></td>
+      <td></td><td class="lbl">วันที่ :</td><td class="fill">{{ date_text }}</td>
+    </tr>
+    <tr>
+      <td class="lbl">โทร :</td><td class="fill">{{ doc.customer_phone|default:"&nbsp;" }}</td>
+      <td></td><td class="lbl">ชำระโดย :</td><td class="fill">{{ doc.payment_note|default:"&nbsp;" }}</td>
+    </tr>
+  </table>
+
+  <table class="items">
+    <colgroup><col style="width: 8mm"><col><col style="width: 11mm"><col style="width: 20mm"><col style="width: 22mm"></colgroup>
+    <thead>
+      <tr>
+        <th>ลำดับ<span class="en">ITEM NO.</span></th>
+        <th>รายการ<span class="en">DESCRIPTION</span></th>
+        <th>จำนวน<span class="en">QUANTITY</span></th>
+        <th>ราคาต่อหน่วย<span class="en">UNIT PRICE</span></th>
+        <th>จำนวนเงิน<span class="en">AMOUNT</span></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for it in pg.items %}
+      <tr>
+        <td class="c"><span class="n">{{ it.sort|add:1 }}</span></td>
+        <td><span class="n name">{{ it.product_name }}</span><span class="d">{{ it.detail }}</span></td>
+        <td class="c"><span class="n">{{ it.quantity|floatformat:"0"|intcomma }}</span></td>
+        <td class="r"><span class="n">{{ it.unit_price|floatformat:2|intcomma }}</span></td>
+        <td class="r"><span class="n">{{ it.amount|floatformat:2|intcomma }}</span></td>
+      </tr>
+      {% endfor %}
+      {% for _ in pg.filler %}<tr><td></td><td></td><td></td><td></td><td></td></tr>{% endfor %}
+    </tbody>
+    <tfoot>
+      <tr>
+        <td colspan="4" class="r">{% if pg.last %}จำนวนเงินรวมทั้งสิ้น{% else %}(ต่อหน้าถัดไป){% endif %}</td>
+        <td class="r">{% if pg.last %}{{ doc.total|floatformat:2|intcomma }}{% endif %}</td>
+      </tr>
+    </tfoot>
+  </table>
+  <div class="words">{% if pg.last %}({{ doc.total|bahttext }}){% endif %}</div>
+
+  <div class="terms">
+    <div class="t">เงื่อนไขการรับประกัน</div>
+    <pre>{{ doc.terms }}</pre>
+  </div>
+
+  <table class="sig">
+    <tr>
+      <td>
+        <span class="line"></span>
+        <div class="cap">ลูกค้า</div>
+        <div class="who">( {{ doc.customer_name|default:"........................................" }} )</div>
+      </td>
+      <td>
+        <span class="line">{% if signature %}<img src="{{ signature }}">{% endif %}</span>
+        <div class="cap">{% if doc.doc_type == 'QUOTATION' %}ผู้เสนอราคา{% else %}ผู้รับเงิน{% endif %}</div>
+        <div class="who">( {{ issuer|default:"........................................" }} )</div>
+      </td>
+    </tr>
+  </table>
+</div>
+{% endfor %}
+</body>
+</html>

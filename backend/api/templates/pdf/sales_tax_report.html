@@ -1,0 +1,103 @@
+{% load static %}
+{% load humanize %}
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <title>รายงานภาษีขาย {{ tax_month }}</title>
+    <style>
+        @font-face {
+            font-family: 'Sarabun';
+            src: url('{% static "fonts/Sarabun-Regular.ttf" %}');
+        }
+        @page { size: A4 landscape; margin: 8mm 10mm; }
+        body { font-family: 'Sarabun', sans-serif; font-size: 10.5px; color: #000; margin: 0; }
+
+        .page { page-break-after: always; height: 190mm; position: relative; }
+        .page:last-child { page-break-after: auto; }
+
+        .head { width: 100%; border-collapse: collapse; margin-bottom: 4mm; }
+        .head td { vertical-align: top; padding: 0; line-height: 1.45; }
+        .title { font-weight: bold; font-size: 12px; }
+
+        .grid { width: 100%; border-collapse: collapse; table-layout: fixed; }
+        .grid th, .grid td { border: 1px solid #000; padding: 0 3px; }
+        .grid th { font-weight: bold; text-align: center; vertical-align: middle; line-height: 1.25; padding: 2px; }
+        .grid td { height: 4.6mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .c { text-align: center; }
+        .r { text-align: right; }
+        .neg { color: #000; }
+
+        .total td { border: none; height: 6mm; }
+        .total .box { border: 1px solid #000; font-weight: bold; }
+        .more { position: absolute; bottom: 0; width: 100%; text-align: center; }
+    </style>
+</head>
+<body>
+{% for rows in pages %}
+<div class="page">
+    <table class="head">
+        <tr>
+            <td style="width: 25%">{{ printed_date }}<br>{{ printed_time }}</td>
+            <td style="width: 50%; text-align: center">
+                <div class="title">- รายงานภาษีขาย -</div>
+                <div>{{ company_name }} (สำนักงานใหญ่)</div>
+                <div>เดือนภาษี {{ tax_month }}</div>
+            </td>
+            <td style="width: 25%; text-align: right">
+                Page {{ forloop.counter }}<br>
+                สำนักงานใหญ่<br>
+                เลขประจำตัวผู้เสียภาษี {{ company_tax_id }}
+            </td>
+        </tr>
+    </table>
+
+    <table class="grid">
+        <colgroup>
+            <col style="width: 6%"><col style="width: 15%"><col style="width: 38%">
+            <col style="width: 11%"><col style="width: 5%"><col style="width: 5%"><col style="width: 10%"><col style="width: 10%">
+        </colgroup>
+        <thead>
+            <tr>
+                <th colspan="2">ใบกำกับภาษี</th>
+                <th rowspan="2">ชื่อผู้ซื้อสินค้า/ผู้รับบริการ</th>
+                <th rowspan="2">เลขประจำตัว<br>ผู้เสียภาษีอากร<br>ของผู้ซื้อสินค้าหรือ<br>ผู้รับบริการ</th>
+                <th colspan="2">สถานประกอบการ</th>
+                <th rowspan="2">มูลค่าสินค้า<br>หรือบริการ</th>
+                <th rowspan="2">จำนวนเงิน<br>ภาษีมูลค่าเพิ่ม</th>
+            </tr>
+            <tr>
+                <th>วัน/เดือน/ปี</th>
+                <th>เลขที่</th>
+                <th>สำนัก<br>งานใหญ่</th>
+                <th>สาขา<br>ที่</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for r in rows %}
+            <tr>
+                <td class="c">{{ r.thai_date }}</td>
+                <td>{{ r.doc_no }}</td>
+                <td>{{ r.name }}</td>
+                <td class="c">{{ r.tax_id }}</td>
+                <td class="c">{% if not r.branch %}X{% endif %}</td>
+                <td class="c">{{ r.branch }}</td>
+                <td class="r">{% if r.value < 0 %}-{% endif %}{{ r.value_abs|floatformat:2|intcomma }}</td>
+                <td class="r">{% if r.vat < 0 %}-{% endif %}{{ r.vat_abs|floatformat:2|intcomma }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+        {% if forloop.last %}
+        <tr class="total">
+            <td colspan="6" class="r" style="font-weight: bold">รวมทั้งสิ้น {{ row_count|intcomma }} รายการ</td>
+            <td class="r box">{% if total_value < 0 %}-{% endif %}{{ total_value_abs|floatformat:2|intcomma }}</td>
+            <td class="r box">{% if total_vat < 0 %}-{% endif %}{{ total_vat_abs|floatformat:2|intcomma }}</td>
+        </tr>
+        {% endif %}
+    </table>
+
+    {% if not forloop.last %}<div class="more">- ต่อ -</div>{% endif %}
+</div>
+{% endfor %}
+</body>
+</html>

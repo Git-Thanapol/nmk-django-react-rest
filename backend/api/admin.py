@@ -14,7 +14,8 @@ import sys
 from .models import (
     Note, Company, SellingChannel, Vendor, Product, 
     PurchaseOrder, PurchaseItem, Invoice, InvoiceItem, 
-    Transaction, CSVImportLog, ProductAlias, ImportLog, WithholdingTaxCert
+    Transaction, CSVImportLog, ProductAlias, ImportLog, WithholdingTaxCert, TaxInvoiceRequest,
+    StockMatchLog
 )
 
 # --- 1. SETTINGS & STYLING ---
@@ -34,6 +35,7 @@ class PurchaseItemInline(admin.TabularInline):
 
 class InvoiceItemInline(admin.TabularInline):
     model = InvoiceItem
+    fk_name = 'invoice'
     extra = 1
     fields = ['product', 'sku', 'item_name', 'quantity', 'unit_price', 'total_price']
     readonly_fields = ['total_price']
@@ -61,7 +63,31 @@ class CompanyAdmin(admin.ModelAdmin):
 
 @admin.register(SellingChannel)
 class SellingChannelAdmin(admin.ModelAdmin):
-    list_display = ['name', 'code', 'description', 'is_active']
+    list_display = ['name', 'code', 'sort_order', 'is_active']
+    list_editable = ['sort_order', 'is_active']
+
+@admin.register(TaxInvoiceRequest)
+class TaxInvoiceRequestAdmin(admin.ModelAdmin):
+    list_display = ['order_id', 'name', 'tax_id', 'channel', 'status', 'created_at']
+    list_filter = ['status', 'channel']
+    search_fields = ['order_id', 'name', 'tax_id', 'phone']
+    filter_horizontal = ['invoices']
+
+@admin.register(StockMatchLog)
+class StockMatchLogAdmin(admin.ModelAdmin):
+    # Audit trail: read only, changes go through the matching page and its undo
+    list_display = ['created_at', 'invoice', 'new_product', 'quantity', 'reason', 'created_by', 'undone_at']
+    list_filter = ['reason']
+    search_fields = ['invoice__platform_order_id', 'platform_item_name', 'new_product__sku']
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 @admin.register(Vendor)
 class VendorAdmin(admin.ModelAdmin):

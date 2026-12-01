@@ -100,6 +100,29 @@
                 </div>
             </div>
         </div>
+
+        <div class="col-md-4 col-lg-3">
+            <div class="card h-100 shadow-sm hover-shadow border-0">
+                <div class="card-body text-center p-4">
+                    <div class="mb-3">
+                        <span class="avatar avatar-lg bg-danger bg-opacity-10 text-danger rounded-circle p-3">
+                            <i class="bi bi-wallet2 fs-2"></i>
+                        </span>
+                    </div>
+                    <h5 class="card-title fw-bold">รายงานค่าใช้จ่ายบริษัท</h5>
+                    <p class="card-text text-muted small">
+                        รายจ่ายจากเมนูรายรับ-รายจ่าย <br> แยกตามหมวด พร้อมยอดรวมย่อย <br> ส่วนลด ภาษี และยอดรวม
+                    </p>
+                    <button type="button" class="btn btn-outline-danger w-100 stretched-link"
+                            data-bs-toggle="modal"
+                            data-bs-target="#reportModal"
+                            data-report-type="expense_report"
+                            data-report-name="Expense Report (รายงานค่าใช้จ่ายบริษัท)">
+                        สร้างรายงาน
+                    </button>
+                </div>
+            </div>
+        </div>
     </div>
 </div>
 
@@ -129,6 +152,28 @@
                         </div>
                     </div>
                     
+                    <div class="mb-3" id="productPicker" style="display:none">
+                        <label class="form-label text-secondary small d-flex justify-content-between">
+                            <span>เลือกสินค้า <span class="text-muted">(ไม่เลือก = ทุกสินค้า)</span></span>
+                            <span>เลือกแล้ว <b id="productCount">0</b></span>
+                        </label>
+                        <input type="search" id="productSearch" class="form-control form-control-sm mb-1" placeholder="ค้นหารหัส / ชื่อสินค้า">
+                        <div class="border rounded px-2 py-1" style="max-height: 180px; overflow-y: auto;">
+                            {% for p in products %}
+                            <div class="form-check product-option">
+                                <input class="form-check-input" type="checkbox" name="products" value="{{ p.pk }}" id="prod{{ p.pk }}">
+                                <label class="form-check-label small" for="prod{{ p.pk }}"><b>{{ p.sku }}</b> {{ p.name }}</label>
+                            </div>
+                            {% empty %}
+                            <div class="small text-muted">ยังไม่มีสินค้า</div>
+                            {% endfor %}
+                        </div>
+                        <div class="d-flex gap-2 mt-1">
+                            <button type="button" class="btn btn-link btn-sm p-0" id="productSelectShown">เลือกทั้งหมดที่แสดง</button>
+                            <button type="button" class="btn btn-link btn-sm p-0 text-danger" id="productClear">ล้าง</button>
+                        </div>
+                    </div>
+
                     <div class="row g-2">
                         <div class="col-6">
                             <label class="form-label text-secondary small">วันที่เริ่ม</label>
@@ -142,6 +187,9 @@
                 </div>
                 <div class="modal-footer bg-light">
                     <button type="button" class="btn btn-ghost" data-bs-dismiss="modal">ยกเลิก</button>
+                    <button type="submit" name="format" value="pdf" class="btn btn-outline-danger" id="pdfButton" style="display:none">
+                        <i class="bi bi-file-earmark-pdf me-2"></i>ดาวน์โหลด PDF
+                    </button>
                     <button type="submit" class="btn btn-primary">
                         <i class="bi bi-download me-2"></i>ดาวน์โหลด Excel
                     </button>
@@ -166,13 +214,36 @@
             
             modalTitle.textContent = reportName;
             typeInput.value = reportType;
+            document.getElementById('pdfButton').style.display = ['purchase_tax', 'sales_tax', 'combined_tax', 'stock_report', 'expense_report'].includes(reportType) ? '' : 'none';
 
             // Logic: Hide "Report Basis" selector if it's a Stock Report
-            if (reportType === 'stock_report') {
-                reportBasisContainer.style.display = 'none';
-            } else {
-                reportBasisContainer.style.display = 'block';
-            }
+            var isStock = reportType === 'stock_report';
+            // Stock and expense reports run on the document date only
+            reportBasisContainer.style.display = (isStock || reportType === 'expense_report') ? 'none' : 'block';
+            productPicker.style.display = isStock ? '' : 'none';
+            // Products only filter the stock report
+            productChecks().forEach(function (c) { c.disabled = !isStock; });
+        });
+
+        var productPicker = document.getElementById('productPicker');
+        var productChecks = function () { return Array.from(productPicker.querySelectorAll('input[name="products"]')); };
+        var countProducts = function () {
+            document.getElementById('productCount').textContent = productChecks().filter(function (c) { return c.checked; }).length;
+        };
+        productPicker.addEventListener('change', countProducts);
+        document.getElementById('productSearch').addEventListener('input', function (e) {
+            var q = e.target.value.trim().toLowerCase();
+            productPicker.querySelectorAll('.product-option').forEach(function (row) {
+                row.style.display = row.textContent.toLowerCase().includes(q) ? '' : 'none';
+            });
+        });
+        document.getElementById('productSelectShown').addEventListener('click', function () {
+            productChecks().forEach(function (c) { if (c.closest('.product-option').style.display !== 'none') c.checked = true; });
+            countProducts();
+        });
+        document.getElementById('productClear').addEventListener('click', function () {
+            productChecks().forEach(function (c) { c.checked = false; });
+            countProducts();
         });
     });
 </script>

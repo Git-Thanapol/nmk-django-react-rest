@@ -63,13 +63,17 @@ def process_vat_buy_import(file_obj):
 
         results = {'success': 0, 'errors': [], 'total': 0}
         
-        # Columns based on image: A(0)=Serial No, C(2)=Product, E(4)=Unit, F(5)=Doc, I(8)=Supplier, K(10)=Price
+        # Locate columns by header name; POS reports shift positions between formats.
+        # Fallback: A(0)=Serial No, C(2)=Product, E(4)=Unit, F(5)=Doc, I(8)=Supplier, K(10)=Price
+        header_cols = {
+            str(v).strip(): i for i, v in enumerate(df_raw.iloc[header_row_idx]) if pd.notna(v)
+        }
         COL_SERIAL = 0
-        COL_DESC = 2
-        COL_UNIT = 4
-        COL_DOC = 5
-        COL_SUPPLIER = 8
-        COL_PRICE = 10
+        COL_DESC = header_cols.get('ชื่อสินค้า', 2)
+        COL_UNIT = header_cols.get('หน่วย', 4)
+        COL_DOC = header_cols.get('เลขที่เอกสาร', 5)
+        COL_SUPPLIER = header_cols.get('ชื่อผู้จำหน่าย', 8)
+        COL_PRICE = header_cols.get('ราคาซื้อ', 10)
 
         parsed_items = []
         current_item = None

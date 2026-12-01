@@ -1,0 +1,115 @@
+{% load static %}
+{% load humanize %}
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <title>รายงานค่าใช้จ่ายบริษัท</title>
+    <style>
+        @font-face {
+            font-family: 'Sarabun';
+            src: url('{% static "fonts/Sarabun-Regular.ttf" %}');
+        }
+        @page { size: A4 landscape; margin: 8mm 10mm; }
+        body { font-family: 'Sarabun', sans-serif; font-size: 10px; color: #000; margin: 0; }
+
+        .page { page-break-after: always; height: 190mm; position: relative; }
+        .page:last-child { page-break-after: auto; }
+
+        .head { width: 100%; border-collapse: collapse; margin-bottom: 4mm; }
+        .head td { vertical-align: top; padding: 0; line-height: 1.45; }
+        .title { font-weight: bold; font-size: 12px; }
+
+        .grid { width: 100%; border-collapse: collapse; table-layout: fixed; }
+        .grid th, .grid td { border: 1px solid #000; padding: 0 3px; }
+        .grid th { font-weight: bold; text-align: center; vertical-align: middle; line-height: 1.25; padding: 2px; }
+        .grid td { height: 4.6mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .grid .group td { background: #f2f2f2; font-weight: bold; }
+        .grid .sum td, .grid .grand td { font-weight: bold; }
+        .grid .grand td { border-top: 2px solid #000; }
+        .c { text-align: center; }
+        .r { text-align: right; }
+        .more { position: absolute; bottom: 0; width: 100%; text-align: center; }
+    </style>
+</head>
+<body>
+{% for lines in pages %}
+<div class="page">
+    <table class="head">
+        <tr>
+            <td style="width: 25%">{{ printed_date }}<br>{{ printed_time }}</td>
+            <td style="width: 50%; text-align: center">
+                <div class="title">- รายงานค่าใช้จ่ายบริษัท -</div>
+                <div>{{ company_name }}</div>
+                <div>{{ period }}</div>
+            </td>
+            <td style="width: 25%; text-align: right">
+                Page {{ forloop.counter }}<br>
+                เลขประจำตัวผู้เสียภาษี {{ company_tax_id }}
+            </td>
+        </tr>
+    </table>
+
+    <table class="grid">
+        <colgroup>
+            <col style="width: 4%"><col style="width: 7%"><col style="width: 9%"><col style="width: 10%">
+            <col style="width: 17%"><col style="width: 17%">
+            <col style="width: 8%"><col style="width: 6.5%"><col style="width: 8%"><col style="width: 6.5%"><col style="width: 7%">
+        </colgroup>
+        <thead>
+            <tr>
+                <th>ลำดับ</th><th>วันที่</th><th>เลขที่เอกสาร</th><th>เลขที่ใบกำกับ/<br>ใบเสร็จ</th>
+                <th>ผู้ขาย / ผู้ให้บริการ</th><th>รายละเอียด</th>
+                <th>จำนวนเงิน</th><th>ส่วนลด</th><th>ยอดเงินสุทธิ</th><th>ภาษีมูลค่าเพิ่ม</th><th>รวมเป็นเงิน</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for line in lines %}
+            {% if line.kind == 'group' %}
+            <tr class="group"><td colspan="11">หมวด : {{ line.g.label }}{% if line.cont %} (ต่อ){% endif %}</td></tr>
+            {% elif line.kind == 'row' %}{% with r=line.r %}
+            <tr>
+                <td class="c">{{ line.seq }}</td>
+                <td class="c">{{ r.thai_date }}</td>
+                <td>{{ r.number }}</td>
+                <td>{{ r.reference }}</td>
+                <td>{{ r.vendor }}</td>
+                <td>{{ r.description }}</td>
+                <td class="r">{{ r.amount|floatformat:2|intcomma }}</td>
+                <td class="r">{{ r.discount|floatformat:2|intcomma }}</td>
+                <td class="r">{{ r.net|floatformat:2|intcomma }}</td>
+                <td class="r">{{ r.vat|floatformat:2|intcomma }}</td>
+                <td class="r">{{ r.total|floatformat:2|intcomma }}</td>
+            </tr>
+            {% endwith %}{% else %}{% with s=line.g.sum %}
+            <tr class="sum">
+                <td colspan="6" class="r">รวม {{ line.g.label }} ({{ line.g.rows|length }} รายการ)</td>
+                <td class="r">{{ s.amount|floatformat:2|intcomma }}</td>
+                <td class="r">{{ s.discount|floatformat:2|intcomma }}</td>
+                <td class="r">{{ s.net|floatformat:2|intcomma }}</td>
+                <td class="r">{{ s.vat|floatformat:2|intcomma }}</td>
+                <td class="r">{{ s.total|floatformat:2|intcomma }}</td>
+            </tr>
+            {% endwith %}{% endif %}
+            {% endfor %}
+            {% if forloop.last %}
+            {% if not row_count %}
+            <tr><td colspan="11" class="c">ไม่มีรายการค่าใช้จ่ายในช่วงที่เลือก</td></tr>
+            {% endif %}
+            <tr class="grand">
+                <td colspan="6" class="r">รวมค่าใช้จ่ายทั้งสิ้น {{ row_count|intcomma }} รายการ</td>
+                <td class="r">{{ grand.amount|floatformat:2|intcomma }}</td>
+                <td class="r">{{ grand.discount|floatformat:2|intcomma }}</td>
+                <td class="r">{{ grand.net|floatformat:2|intcomma }}</td>
+                <td class="r">{{ grand.vat|floatformat:2|intcomma }}</td>
+                <td class="r">{{ grand.total|floatformat:2|intcomma }}</td>
+            </tr>
+            {% endif %}
+        </tbody>
+    </table>
+
+    {% if not forloop.last %}<div class="more">- ต่อ -</div>{% endif %}
+</div>
+{% endfor %}
+</body>
+</html>

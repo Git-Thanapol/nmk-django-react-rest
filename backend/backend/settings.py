@@ -39,7 +39,7 @@ DEBUG = config('DEBUG', default=True, cast=bool)
 
 # 3. ALLOWED_HOSTS
 # Add your domain or IP here.
-ALLOWED_HOSTS = config('ALLOWED_HOSTS', default='127.0.0.1,localhost,45.136.255.175.nip.io', cast=lambda v: [s.strip() for s in v.split(',')])
+ALLOWED_HOSTS = config('ALLOWED_HOSTS', default='127.0.0.1,localhost,43.229.133.132,myaccbase.com,www.myaccbase.com', cast=lambda v: [s.strip() for s in v.split(',')])
 
 
 # 4. HTTPS SETTINGS (Warnings W004, W008, W012, W016)
@@ -109,11 +109,13 @@ MIDDLEWARE = [
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
+    'api.middleware.StaffPortalMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     "corsheaders.middleware.CorsMiddleware", # CORS middleware
 ]
 
 ROOT_URLCONF = 'backend.urls'
+LOGIN_URL = '/login/'
 
 TEMPLATES = [
     {
@@ -211,6 +213,9 @@ MEDIA_URL = '/media/'
 
 # โฟลเดอร์จริงในเครื่องที่จะเก็บไฟล์
 MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
+
+# Private uploads (bug report files): outside MEDIA_ROOT so they are never served directly
+PRIVATE_MEDIA_ROOT = os.getenv('PRIVATE_MEDIA_ROOT', os.path.join(BASE_DIR, 'private_media'))
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,

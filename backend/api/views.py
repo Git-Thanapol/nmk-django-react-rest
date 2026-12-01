@@ -3,6 +3,7 @@ import json
 import os
 
 from django import forms
+from django.forms import inlineformset_factory
 from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import login_required
@@ -15,6 +16,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string,get_template
 from django.http import JsonResponse,HttpResponseRedirect
 from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
 
 # Third-party
 import weasyprint
@@ -25,6 +27,7 @@ from pybaht import bahttext
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from datetime import datetime
+from decimal import Decimal
 import threading
 
 # Local apps – models
@@ -38,6 +41,11 @@ from .models import (
     PurchaseItem,
     PurchaseOrder,
     PurchaseAttachment,
+    PurchaseCreditNote,
+    PurchaseCreditNoteItem,
+    PurchaseCreditNoteAttachment,
+    SalesCreditNote,
+    SalesCreditNoteItem,
     Transaction,
     TransactionAttachment,
     Vendor,
@@ -45,6 +53,7 @@ from .models import (
     WithholdingTaxCert,
     BugReport,
     BugReportImage,
+    BugReportAttachment,
 )
 
 # Local apps – forms
@@ -53,8 +62,11 @@ from .forms import (
     InvoiceForm,
     InvoiceItemFormSet,
     ProductForm,
+    PurchaseItemForm,
     PurchaseItemFormSet,
     PurchaseOrderForm,
+    PurchaseCreditNoteForm,
+    SalesCreditNoteForm,
     ReportFilterForm,
     TransactionForm,
     VendorForm,
@@ -75,11 +87,16 @@ from .utils_processors import (
 )
 from .utils_reports import (
     generate_purchase_tax_report,
+    generate_purchase_tax_pdf,
+    generate_sales_tax_pdf,
     generate_sales_tax_report,
-    generate_stock_report,
     generate_combined_tax_report,
+    generate_combined_tax_pdf,
 )
-from .tasks import run_import_background # Import the function from step 2
+from .utils_stock_report import generate_stock_report, generate_stock_report_pdf
+from .utils_expense_report import generate_expense_report, generate_expense_report_pdf
+from .utils_tax_request import is_admin_staff
+from .tasks import run_import_background, run_purchase_pdf_import
 from .utils_llm import chat as llm_chat, help_ask as llm_help_ask, suggest_product_matches, LLMUnavailable
 from .utils_dashboard import (
     resolve_date_range,
@@ -325,11 +342,84 @@ def bug_report_upload_image(request):
     image_file = request.FILES.get('image')
     if not image_file:
         return JsonResponse({'error': 'no image'}, status=400)
+    _purge_stale_bug_report_uploads()
     img = BugReportImage.objects.create(
         image=image_file,
-        session_key=request.session.session_key or '',
+        session_key=_ensure_session_key(request),
     )
     return JsonResponse({'id': img.pk, 'url': img.image.url})
+
+
+def _ensure_session_key(request):
+    """Session key used to scope draft uploads to one browser session; never empty."""
+    if not request.session.session_key:
+        request.session.create()
+    return request.session.session_key
+
+
+def _purge_stale_bug_report_uploads(max_age_hours=24):
+    """Drop never-submitted uploads (rows and files via post_delete)."""
+    from datetime import timedelta
+    cutoff = timezone.now() - timedelta(hours=max_age_hours)
+    BugReportImage.objects.filter(bug_report__isnull=True, uploaded_at__lt=cutoff).delete()
+    BugReportAttachment.objects.filter(bug_report__isnull=True, uploaded_at__lt=cutoff).delete()
+
+
+def _int_ids(value):
+    """Coerce a JSON value to a list of ints; anything else is dropped."""
+    if not isinstance(value, list):
+        return []
+    return [i for i in value if isinstance(i, int) and not isinstance(i, bool)]
+
+
+@login_required
+def bug_report_upload_file(request):
+    if request.method != 'POST':
+        return JsonResponse({'error': 'POST required'}, status=405)
+    f = request.FILES.get('file')
+    if not f:
+        return JsonResponse({'error': 'ไม่พบไฟล์'}, status=400)
+    ext = os.path.splitext(f.name)[1].lower()
+    if ext not in BugReportAttachment.ALLOWED_EXTENSIONS:
+        allowed = ', '.join(BugReportAttachment.ALLOWED_EXTENSIONS)
+        return JsonResponse({'error': f'ไม่รองรับไฟล์ {ext or "นี้"} (รองรับ: {allowed})'}, status=400)
+    if f.size > BugReportAttachment.MAX_SIZE:
+        return JsonResponse({'error': 'ไฟล์ใหญ่เกิน 20 MB'}, status=400)
+    _purge_stale_bug_report_uploads()
+    att = BugReportAttachment.objects.create(
+        file=f,
+        original_name=os.path.basename(f.name)[:255],
+        size=f.size,
+        session_key=_ensure_session_key(request),
+    )
+    return JsonResponse({'id': att.pk, 'name': att.original_name, 'size': att.size})
+
+
+@login_required
+def bug_report_attachment_download(request, pk):
+    from django.http import FileResponse
+    att = get_object_or_404(BugReportAttachment, pk=pk, bug_report__isnull=False)
+    report = att.bug_report
+    if not (request.user.is_staff or report.created_by_id == request.user.id):
+        return JsonResponse({'error': 'forbidden'}, status=403)
+    try:
+        fh = att.file.open('rb')
+    except FileNotFoundError:
+        return JsonResponse({'error': 'file missing'}, status=404)
+    return FileResponse(fh, as_attachment=True, filename=att.original_name)
+
+
+@login_required
+def bug_report_attachment_discard(request, pk):
+    """Remove a draft (not yet submitted) attachment uploaded in this session."""
+    if request.method != 'POST':
+        return JsonResponse({'error': 'POST required'}, status=405)
+    att = get_object_or_404(
+        BugReportAttachment, pk=pk, bug_report__isnull=True,
+        session_key=request.session.session_key or '-',
+    )
+    att.delete()
+    return JsonResponse({'ok': True})
 
 
 @login_required
@@ -347,7 +437,8 @@ def bug_report_submit(request):
     report_type = body.get('type', 'BUG')
     conversation = body.get('conversation', [])
     is_degraded = body.get('degraded', False)
-    image_ids = body.get('image_ids', [])
+    image_ids = _int_ids(body.get('image_ids', []))
+    attachment_ids = _int_ids(body.get('attachment_ids', []))
 
     if not title or not summary:
         return JsonResponse({'error': 'title and summary required'}, status=400)
@@ -361,13 +452,13 @@ def bug_report_submit(request):
         created_by=request.user,
     )
 
-    # Link uploaded images; delete orphans from this session
-    session_key = request.session.session_key or ''
-    if image_ids:
-        BugReportImage.objects.filter(pk__in=image_ids).update(bug_report=report, session_key='')
-    # Clean up other uploads from this session that weren't chosen
+    # Claim only this session's own draft uploads; delete the rest of this session's drafts
+    session_key = request.session.session_key
     if session_key:
-        BugReportImage.objects.filter(session_key=session_key, bug_report__isnull=True).delete()
+        for model, ids in ((BugReportImage, image_ids), (BugReportAttachment, attachment_ids)):
+            drafts = model.objects.filter(session_key=session_key, bug_report__isnull=True)
+            drafts.filter(pk__in=ids).update(bug_report=report, session_key='')
+            drafts.delete()
 
     return JsonResponse({'id': report.pk, 'url': f'/bug-reports/{report.pk}/'})
 
@@ -426,6 +517,11 @@ def login_view(request):
         user = authenticate(request, username=username, password=password)
         if user is not None:
             login(request, user)
+            next_url = request.POST.get('next') or request.GET.get('next')
+            if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
+                return redirect(next_url)
+            if is_admin_staff(user):
+                return redirect('staff_home')
             return redirect('dashboard')
         else:
             messages.error(request, 'Username หรือ Password ไม่ถูกต้อง')
@@ -697,8 +793,9 @@ def transaction_view(request, pk=None):
         form = TransactionForm(request.POST, instance=transaction_instance)
         if form.is_valid():
             transaction = form.save(commit=False)
-            transaction.created_by = request.user
-            transaction.company = Company.objects.first()
+            if not transaction.pk:
+                transaction.created_by = request.user
+            # The company picked in the form is kept (it used to be forced to the first company)
             transaction.save()
             for f in request.FILES.getlist('attachments'):
                 TransactionAttachment.objects.create(transaction=transaction, file=f)
@@ -719,7 +816,9 @@ def transaction_view(request, pk=None):
             Q(transaction_number__icontains=search_query) | 
             Q(reference__icontains=search_query) |
             Q(description__icontains=search_query) |
-            Q(amount__icontains=search_query)
+            Q(amount__icontains=search_query) |
+            Q(total_amount__icontains=search_query) |
+            Q(tax_sequence_number__icontains=search_query)
         )
 
     # --- B. Dropdown Filters (Type & Category) ---
@@ -787,12 +886,21 @@ def purchase_order_view(request, pk=None):
             messages.error(request, "Cannot edit a Cancelled order.")
             return redirect('purchase_edit', pk=pk) # Reload page
 
+    # PDF-imported orders awaiting review: AI-read lines prefill the item rows
+    pdf_lines = []
+    if old_status == 'PENDING_REVIEW' and not po_instance.purchase_items.exists():
+        pdf_lines = (po_instance.extracted_data or {}).get('items', [])
+    pdf_hints = [line.get('description', '') for line in pdf_lines]
+
     # 2. Handle POST (Save Data)
     if request.method == 'POST':
         form = PurchaseOrderForm(request.POST, request.FILES, instance=po_instance)
         formset = PurchaseItemFormSet(request.POST, request.FILES, instance=po_instance)
 
-        if form.is_valid() and formset.is_valid():
+        if form.is_valid() and formset.is_valid() and form.cleaned_data.get('status') == 'PENDING_REVIEW':
+            # Pending orders hold no items/stock — they can only be confirmed or cancelled
+            messages.error(request, "รายการนี้รอการตรวจสอบ: เลือกสินค้าให้ครบ แล้วเปลี่ยนสถานะเป็น 'ชำระเงินแล้ว' เพื่อยืนยัน")
+        elif form.is_valid() and formset.is_valid():
             # --- RULE 2: If 'PAID' -> Allow ONLY 'CANCELLED' or Adding Attachments ---
             is_paid = is_editing and po_instance.status == 'PAID'
             new_status = form.cleaned_data.get('status')
@@ -825,6 +933,8 @@ def purchase_order_view(request, pk=None):
                                 f"ไม่สามารถยกเลิก: มีใบหัก ณ ที่จ่ายสถานะ ISSUED ผูกอยู่ "
                                 f"(เล่ม {wht.book_number} เลขที่ {wht.cert_number}). กรุณาจัดการ WHT ก่อน"
                             )
+                        if po_instance.credit_notes.filter(status='ISSUED').exists():
+                            raise Exception("ไม่สามารถยกเลิก: มีใบลดหนี้ผูกอยู่ กรุณายกเลิกใบลดหนี้ก่อน")
                         _apply_cancellation(po, request,
                                             suffix_fields=['po_number', 'tax_sequence_number'],
                                             stock_reverser=_reverse_po_stock)
@@ -836,6 +946,14 @@ def purchase_order_view(request, pk=None):
                     # B. Save Items
                     formset.instance = po
                     formset.save()
+
+                    if old_status == 'PENDING_REVIEW':
+                        saved = po.purchase_items.count()
+                        if saved == 0:
+                            raise Exception("กรุณาเลือกสินค้าอย่างน้อย 1 รายการก่อนยืนยัน")
+                        expected = len(pdf_hints)
+                        if saved < expected:
+                            messages.warning(request, f"ยืนยันแล้ว {saved} จาก {expected} รายการใน PDF — รายการที่ไม่ได้เลือกสินค้าถูกข้าม")
 
                     # B2. Save Attachments (Always process if present)
                     files = request.FILES.getlist('attachments')
@@ -870,7 +988,18 @@ def purchase_order_view(request, pk=None):
                             messages.error(request, f"รายการที่ {i+1} - {field}: {error}")
     else:
         form = PurchaseOrderForm(instance=po_instance)
-        formset = PurchaseItemFormSet(instance=po_instance)
+        if pdf_lines:
+            ReviewFormSet = inlineformset_factory(
+                PurchaseOrder, PurchaseItem, form=PurchaseItemForm, extra=len(pdf_lines), can_delete=True
+            )
+            formset = ReviewFormSet(instance=po_instance, initial=[
+                {'quantity': line.get('quantity', 1), 'unit_cost': line.get('unit_price')} for line in pdf_lines
+            ])
+        else:
+            formset = PurchaseItemFormSet(instance=po_instance)
+
+    for item_form, hint in zip(formset.forms, pdf_hints):
+        item_form.pdf_hint = hint
 
     # 3. List View Logic (If viewing list)
     orders = PurchaseOrder.objects.all().order_by('-order_date')
@@ -881,6 +1010,8 @@ def purchase_order_view(request, pk=None):
     if request.GET.get('q'):
         q = request.GET.get('q')
         orders = orders.filter(Q(po_number__icontains=q) | Q(vendor__name__icontains=q))
+    if request.GET.get('status') == 'PENDING_REVIEW':
+        orders = orders.filter(status='PENDING_REVIEW')
 
     context = {
         'form': form,
@@ -891,6 +1022,125 @@ def purchase_order_view(request, pk=None):
         'attachments': po_instance.attachments.all() if po_instance else []
     }
     return render(request, 'purchase_form.html', context)
+
+# --- Sales document chain (ใบเสนอราคา → ใบแจ้งหนี้ → ใบส่งของ → ใบเสร็จ) ---
+
+def _sale_base(doc):
+    """The document of the sale that carries the products; a deposit carries only money."""
+    return doc.source if doc and doc.doc_type == 'DEPOSIT' else doc
+
+
+def _deposit_used(deposit, exclude_invoice=None):
+    """True when an active document already deducts this deposit."""
+    qs = InvoiceItem.objects.filter(deposit_invoice=deposit).exclude(invoice__status='CANCELLED')
+    if exclude_invoice is not None and exclude_invoice.pk:
+        qs = qs.exclude(invoice=exclude_invoice)
+    return qs.exists()
+
+
+def _conversion_targets(doc):
+    """Document types this one can be converted into."""
+    if doc.status in Invoice.STOCK_RELEASED_STATUSES or doc.doc_type not in Invoice.CONVERTIBLE_DOC_TYPES:
+        return []
+    if doc.doc_type == 'DEPOSIT':
+        return [] if _deposit_used(doc) else ['RECEIPT', 'ABBREVIATED']
+    return [t for t, _ in Invoice.DOC_TYPE_CHOICES if t not in ('QUOTATION', doc.doc_type)]
+
+
+def _conversion_initial(source, target_type):
+    """(header initial, item rows) for a new document converted from `source`."""
+    base = _sale_base(source) or source
+    header = {
+        'doc_type': target_type, 'company': base.company_id, 'vendor': base.vendor_id,
+        'saleperson': base.saleperson, 'platform_name': base.platform_name,
+        'tax_include': base.tax_include, 'tax_percent': base.tax_percent,
+        'payment_terms': base.payment_terms, 'due_date': base.due_date, 'notes': base.notes,
+    }
+    if target_type == 'DEPOSIT':
+        return header, [{'sku': 'DPS1', 'item_name': 'เงินมัดจำ', 'quantity': 1}]
+
+    rows = []
+    if base.doc_type != 'DEPOSIT':
+        for it in base.invoice_items.filter(deposit_invoice__isnull=True).order_by('id'):
+            rows.append({'product': it.product_id, 'purchase_item': it.purchase_item_id, 'sku': it.sku,
+                         'item_name': it.item_name, 'quantity': it.quantity, 'unit_price': it.unit_price,
+                         'note': it.note})
+    if target_type in ('RECEIPT', 'ABBREVIATED'):
+        deposits = [source] if source.doc_type == 'DEPOSIT' else []
+        if base.doc_type != 'DEPOSIT':
+            deposits += list(base.derived_docs.filter(doc_type='DEPOSIT').exclude(status='CANCELLED')
+                             .exclude(pk=source.pk).order_by('invoice_date', 'id'))
+        for dep in deposits:
+            if _deposit_used(dep):
+                continue
+            # A VAT-exclusive bill deducts the deposit before VAT
+            amount = dep.grand_total if base.tax_include else dep.grand_total - dep.tax_amount
+            first = dep.invoice_items.order_by('id').first()
+            rows.append({'sku': (first.sku if first and first.sku else 'DPS1'),
+                         'item_name': f'หักเงินมัดจำ ตามใบ {dep.invoice_number}', 'quantity': 1,
+                         'unit_price': -amount, 'deposit_invoice': dep.pk})
+    return header, rows
+
+
+def _take_over_stock(source):
+    """The new document now holds the sale's stock: release it from the earlier one."""
+    base = _sale_base(source)
+    if base and base.doc_type in Invoice.CONVERTIBLE_DOC_TYPES and base.status not in Invoice.STOCK_RELEASED_STATUSES:
+        _restore_invoice_stock(base)
+        Invoice.objects.filter(pk=base.pk).update(status='CONVERTED')
+
+
+def _check_deposit_lines(invoice, items):
+    """Validate "หักเงินมัดจำ" lines and lines of a deposit document."""
+    for item in items:
+        if invoice.doc_type == 'DEPOSIT' and item.product_id:
+            raise Exception("ใบรับเงินมัดจำใส่ได้เฉพาะรายการเงินมัดจำ (ไม่ต้องเลือกสินค้าในระบบ)")
+        dep = item.deposit_invoice
+        if not dep:
+            continue
+        if invoice.doc_type not in ('RECEIPT', 'ABBREVIATED'):
+            raise Exception("หักเงินมัดจำได้เฉพาะในใบเสร็จรับเงิน / ใบกำกับภาษี")
+        if dep.doc_type != 'DEPOSIT' or dep.status == 'CANCELLED' or dep.company_id != invoice.company_id:
+            raise Exception(f"ใบมัดจำ {dep.invoice_number} ใช้หักไม่ได้")
+        if _deposit_used(dep, exclude_invoice=invoice):
+            raise Exception(f"ใบมัดจำ {dep.invoice_number} ถูกหักในเอกสารอื่นไปแล้ว")
+        if item.product_id or item.unit_price >= 0 or item.quantity * -item.unit_price > dep.grand_total:
+            raise Exception(f"ยอดหักมัดจำต้องติดลบ และไม่เกิน {dep.grand_total:,.2f} บาท (ใบ {dep.invoice_number})")
+
+
+def _held_quantities(doc):
+    """{batch id: units} this document has taken out of stock."""
+    held = {}
+    for batch_id, qty in doc.invoice_items.exclude(purchase_item=None).values_list('purchase_item_id', 'quantity'):
+        held[batch_id] = held.get(batch_id, 0) + (qty or 0)
+    return held
+
+
+def _widen_batch_choices(formset, batch_ids, held_qty=None):
+    """Let rows keep batches this sale already holds, even when they show 0 left, and (on a conversion)
+    count the units the earlier document holds as available to the rows."""
+    if not batch_ids:
+        return
+    qs = PurchaseItem.objects.filter(Q(remaining_quantity__gt=0) | Q(pk__in=batch_ids))
+    for f in formset.forms:
+        f.fields['purchase_item'].queryset = qs
+        if held_qty:
+            f.instance.stock_credit = held_qty
+
+
+def _first_form_error(form, formset):
+    """' — <field>: <message>' for the first validation error, so the user learns what to fix."""
+    for label, errors in form.errors.items():
+        name = form.fields[label].label if label in form.fields else label
+        return f" — {name}: {errors[0]}"
+    for i, errors in enumerate(formset.errors):
+        for label, msgs in errors.items():
+            name = 'รายการที่ %d' % (i + 1) + ('' if label == '__all__' else f' ({label})')
+            return f" — {name}: {msgs[0]}"
+    for msg in formset.non_form_errors():
+        return f" — {msg}"
+    return ''
+
 
 @login_required
 def invoice_view(request, pk=None):
@@ -907,11 +1157,33 @@ def invoice_view(request, pk=None):
         is_editing = False
     old_status = invoice_instance.status if is_editing else None
 
+    # Converting an earlier document of the same sale (?from=<pk>&type=<doc type>)
+    source = None
+    target_type = None
+    if not is_editing:
+        source_id = request.POST.get('source_id') or request.GET.get('from')
+        if source_id:
+            source = get_object_or_404(Invoice, pk=source_id)
+            target_type = request.POST.get('doc_type') or request.GET.get('type')
+            if target_type not in _conversion_targets(source):
+                messages.error(request, f"{source.get_doc_type_display()} {source.invoice_number} แปลงเป็นเอกสารนี้ไม่ได้ "
+                                        f"(อาจถูกแปลง/ยกเลิก/หักมัดจำไปแล้ว)")
+                return redirect('invoice_edit', pk=source.pk)
+
+    held_batches = []
+    held_qty = {}   # batch id → units the source document holds, credited to the new document's rows
+    if is_editing:
+        held_batches = list(invoice_instance.invoice_items.exclude(purchase_item=None).values_list('purchase_item_id', flat=True))
+    elif source and _sale_base(source):
+        held_qty = _held_quantities(_sale_base(source))
+        held_batches = list(held_qty)
+
     # 2. Handle Form Submission
     if request.method == 'POST':
         form = InvoiceForm(request.POST, instance=invoice_instance)
         formset = InvoiceItemFormSet(request.POST, instance=invoice_instance)
-        
+        _widen_batch_choices(formset, held_batches, held_qty)
+
         if form.is_valid() and formset.is_valid():
             try:
                 with transaction.atomic():
@@ -925,6 +1197,15 @@ def invoice_view(request, pk=None):
                     new_status = form.cleaned_data.get('status')
                     just_cancelled = is_editing and (new_status == 'CANCELLED' and old_status != 'CANCELLED')
 
+                    if is_editing:
+                        if old_status == 'CONVERTED':
+                            raise Exception("เอกสารนี้ถูกแปลงเป็นเอกสารถัดไปแล้ว แก้ไขไม่ได้ (แก้ที่เอกสารใบใหม่แทน)")
+                        has_credit = invoice_instance.credit_notes.filter(status='ISSUED').exists()
+                        if has_credit and (just_cancelled or formset.has_changed()):
+                            raise Exception("มีใบลดหนี้ของเอกสารนี้อยู่ กรุณายกเลิกใบลดหนี้ก่อน จึงจะแก้รายการหรือยกเลิกได้")
+                        if invoice.doc_type == 'DEPOSIT' and _deposit_used(invoice) and (just_cancelled or formset.has_changed()):
+                            raise Exception("ใบมัดจำนี้ถูกหักในใบเสร็จแล้ว กรุณายกเลิกใบเสร็จนั้นก่อน")
+
                     if just_cancelled:
                         _apply_cancellation(invoice, request,
                                             suffix_fields=['invoice_number', 'tax_sequence_number'],
@@ -932,7 +1213,13 @@ def invoice_view(request, pk=None):
                         messages.success(request, "ยกเลิกใบกำกับเรียบร้อย — Stock คืนกลับให้แล้ว")
                         return redirect('invoice_list')
 
+                    if source:
+                        invoice.source = source
                     invoice.save()
+
+                    # The earlier document gives its stock to this one before the rows take it
+                    if source and invoice.doc_type != 'DEPOSIT':
+                        _take_over_stock(source)
 
                     # --- B. Process Items ---
                     # Use a dictionary to track batch updates in memory before final save
@@ -948,6 +1235,7 @@ def invoice_view(request, pk=None):
                     # B1+B2. Call save(commit=False) first — this populates
                     # formset.deleted_objects and returns new/changed items.
                     items_to_save = formset.save(commit=False)
+                    _check_deposit_lines(invoice, items_to_save)
 
                     # B1. Handle Deletions (Restore Stock)
                     for obj in formset.deleted_objects:
@@ -955,10 +1243,10 @@ def invoice_view(request, pk=None):
                             batch = get_locked_batch(obj.purchase_item.id)
                             batch.remaining_quantity += obj.quantity
                         obj.delete()
-                    
+
                     for item in items_to_save:
                         selected_product = item.product
-                        
+
                         # --- SKIP STOCK LOGIC FOR IMPORTED ITEMS WITHOUT PRODUCT ---
                         if not selected_product:
                             item.invoice = invoice
@@ -975,11 +1263,11 @@ def invoice_view(request, pk=None):
                         # --- SCENARIO 1: User left Batch BLANK (Auto-Assign FIFO) ---
                         if not item.purchase_item:
                             requested_qty = item.quantity
-                            
+
                             # Find all batches for this product with stock, ordered by ID (oldest first)
                             # We must exclude the cache updates? No, better to fetch all and then adjust from cache.
                             available_batches = PurchaseItem.objects.filter(
-                                product=selected_product, 
+                                product=selected_product,
                                 remaining_quantity__gt=0
                             ).select_for_update().order_by('id')
 
@@ -987,31 +1275,31 @@ def invoice_view(request, pk=None):
                             # BUT the model only allows 1 batch per InvoiceItem.
                             # So for now, we find the first batch that can satisfy the WHOLE amount.
                             # In a more advanced system, we would create multiple InvoiceItems.
-                            
+
                             found_batch = None
                             for b in available_batches:
                                 # Sync with cache if exists
                                 if b.id in batch_cache:
                                     b.remaining_quantity = batch_cache[b.id].remaining_quantity
-                                
+
                                 if b.remaining_quantity >= requested_qty:
                                     found_batch = b
                                     batch_cache[b.id] = b
                                     break
-                            
+
                             if not found_batch:
                                 raise Exception(f"No single batch has enough stock for {selected_product.name} (Need {requested_qty})")
-                            
+
                             item.purchase_item = found_batch
                             found_batch.remaining_quantity -= requested_qty
 
                         # --- SCENARIO 2: User SELECTED a specific Batch ---
                         else:
                             selected_batch = get_locked_batch(item.purchase_item.id)
-                            
+
                             if selected_batch.product != selected_product:
                                 raise Exception(f"Mismatch: Batch {selected_batch} does not belong to product {selected_product.name}")
-                            
+
                             if item.quantity > selected_batch.remaining_quantity:
                                 raise Exception(f"Not enough stock in selected batch {selected_batch.id}. Available: {selected_batch.remaining_quantity}, Requested: {item.quantity}")
 
@@ -1024,46 +1312,70 @@ def invoice_view(request, pk=None):
                     # Save all modified batches
                     for batch in batch_cache.values():
                         batch.save()
-                    
+
                     # --- D. Final Totals ---
                     invoice.calculate_totals()
 
-                    messages.success(request, "บันทึกใบกำกับภาษีเรียบร้อยแล้ว")
+                    messages.success(request, f"บันทึก{invoice.get_doc_type_display()} {invoice.invoice_number} เรียบร้อยแล้ว")
+                    if source:
+                        return redirect('invoice_edit', pk=invoice.pk)
                     return redirect('invoice_list')
 
             except Exception as e:
                 messages.error(request, f"เกิดข้อผิดพลาด: {str(e)}")
         else:
-            messages.error(request, "กรุณาตรวจสอบข้อมูลในฟอร์ม")
-    
+            messages.error(request, "กรุณาตรวจสอบข้อมูลในฟอร์ม" + _first_form_error(form, formset))
+
     # 3. Handle GET Request
+    elif source:
+        header, rows = _conversion_initial(source, target_type)
+        form = InvoiceForm(initial=header)
+        formset_class = inlineformset_factory(Invoice, InvoiceItem, form=InvoiceItemFormSet.form, fk_name='invoice',
+                                              extra=len(rows) + 1, can_delete=True)
+        formset = formset_class(initial=rows)
+        _widen_batch_choices(formset, held_batches)
     else:
         form = InvoiceForm(instance=invoice_instance)
         formset = InvoiceItemFormSet(instance=invoice_instance)
+        _widen_batch_choices(formset, held_batches)
 
     # 4. Fetch Recent Data
     invoices = Invoice.objects.select_related('vendor').order_by('-invoice_date', '-created_at')
-    if request.GET.get('show_cancelled') != '1':
+    if request.GET.get('doc_type'):
+        invoices = invoices.filter(doc_type=request.GET['doc_type'])
+
+    # A search runs over the whole database (cancelled documents included); without one the list shows
+    # the last 1000 active documents (ticket #30)
+    search_q = (request.GET.get('q') or '').strip()
+    if search_q:
+        invoices = invoices.filter(
+            Q(invoice_number__icontains=search_q) | Q(vendor__name__icontains=search_q)
+            | Q(platform_order_id__icontains=search_q) | Q(platform_tracking_number__icontains=search_q)
+            | Q(recipient_name__icontains=search_q) | Q(tax_sequence_number__icontains=search_q))
+    elif request.GET.get('show_cancelled') != '1':
         invoices = invoices.exclude(status='CANCELLED')
 
-    if request.GET.get('q'):
-        q = request.GET.get('q')
-        invoices = invoices.filter(Q(invoice_number__icontains=q) | Q(vendor__name__icontains=q))
-    
-    invoices = invoices[:1000]
+    invoices = list(invoices[:1000])
 
     product_costs = json.dumps({
         str(p['id']): float(p['cost_price'])
         for p in Product.objects.filter(is_active=True).values('id', 'cost_price')
     })
 
+    doc_types = dict(Invoice.DOC_TYPE_CHOICES)
     context = {
         'form': form,
         'formset': formset,
         'invoices': invoices,
+        'search_q': search_q,
         'is_editing': is_editing,
         'editing_invoice': invoice_instance,
         'product_costs': product_costs,
+        'source': source,
+        'doc_type_choices': Invoice.DOC_TYPE_CHOICES,
+        'conversion_targets': [(t, doc_types[t]) for t in _conversion_targets(invoice_instance)] if is_editing else [],
+        'can_credit': is_editing and invoice_instance.doc_type in ('RECEIPT', 'ABBREVIATED')
+                      and invoice_instance.status != 'CANCELLED',
     }
     return render(request, 'invoice_form.html', context)
 
@@ -1116,6 +1428,233 @@ def platform_import_view(request):
         return redirect('platform_import')
 
     return render(request, 'platforms.html', context)
+
+PURCHASE_PDF_MAX_FILES = 100
+
+@login_required
+def purchase_pdf_import_view(request):
+    """Upload many vendor tax-invoice PDFs; AI turns each into a PENDING_REVIEW purchase order."""
+    if request.method == 'POST':
+        files = [f for f in request.FILES.getlist('pdf_files') if f.name.lower().endswith('.pdf')]
+        company_id = request.POST.get('company_id')
+
+        if not files or not company_id:
+            messages.error(request, "กรุณาเลือกบริษัท และไฟล์ PDF อย่างน้อย 1 ไฟล์")
+            return redirect('purchase_pdf_import')
+        if len(files) > PURCHASE_PDF_MAX_FILES:
+            messages.error(request, f"อัพโหลดได้ครั้งละไม่เกิน {PURCHASE_PDF_MAX_FILES} ไฟล์")
+            return redirect('purchase_pdf_import')
+        get_object_or_404(Company, pk=company_id, is_active=True)
+
+        fs = FileSystemStorage()
+        saved = []
+        for f in files:
+            name = fs.save(f"bg_purchase_pdf_{f.name.replace(' ', '_')}", f)
+            saved.append((fs.path(name), f.name))
+
+        log = ImportLog.objects.create(
+            user=request.user, platform='purchase_pdf',
+            filename=f"{len(files)} ไฟล์ PDF", status='PENDING',
+        )
+        thread = threading.Thread(
+            target=run_purchase_pdf_import,
+            args=(log.id, saved, company_id, request.user.id),
+        )
+        thread.daemon = True
+        thread.start()
+
+        messages.info(request, f"กำลังอ่าน PDF {len(files)} ไฟล์ในเบื้องหลัง (ประมาณ 10 วินาที/ไฟล์) — ดูผลในตารางด้านล่าง")
+        return redirect('purchase_pdf_import')
+
+    context = {
+        'companies': Company.objects.filter(is_active=True),
+        'import_history': ImportLog.objects.filter(platform='purchase_pdf').order_by('-created_at')[:20],
+        'pending_count': PurchaseOrder.objects.filter(status='PENDING_REVIEW').count(),
+        'max_files': PURCHASE_PDF_MAX_FILES,
+    }
+    return render(request, 'purchase_pdf_import.html', context)
+
+
+# --- Purchase credit notes (ใบลดหนี้ซื้อ) ---
+
+def _credit_note_lines(request, po):
+    """Read qty_<item id>/price_<item id> inputs for each batch of the PO; returns (lines, errors)."""
+    lines, errors = [], []
+    for item in po.purchase_items.select_related('product').order_by('id'):
+        raw_qty = (request.POST.get(f'qty_{item.pk}') or '').strip()
+        if not raw_qty or raw_qty == '0':
+            continue
+        try:
+            qty = int(raw_qty)
+            price = Decimal(request.POST.get(f'price_{item.pk}') or item.unit_cost)
+        except (ValueError, ArithmeticError):
+            errors.append(f"{item.product.name}: จำนวนหรือราคาไม่ถูกต้อง")
+            continue
+        if qty < 0 or price < 0:
+            errors.append(f"{item.product.name}: จำนวนและราคาต้องไม่ติดลบ")
+        elif qty > item.remaining_quantity:
+            errors.append(f"{item.product.name}: คืนได้ไม่เกิน {item.remaining_quantity} ชิ้น (ที่เหลือในสต็อกจาก batch นี้)")
+        else:
+            lines.append((item, qty, price))
+    if not lines and not errors:
+        errors.append("กรุณาใส่จำนวนสินค้าที่คืนอย่างน้อย 1 รายการ")
+    return lines, errors
+
+
+@login_required
+def purchase_credit_note_list_view(request):
+    notes = PurchaseCreditNote.objects.select_related('purchase_order', 'purchase_order__vendor', 'company')
+    if request.GET.get('show_cancelled') != '1':
+        notes = notes.exclude(status='CANCELLED')
+    return render(request, 'purchase_credit_note_list.html', {'notes': notes})
+
+
+@login_required
+def purchase_credit_note_create_view(request):
+    po = None
+    po_id = request.POST.get('purchase_order') or request.GET.get('po')
+    if po_id:
+        po = get_object_or_404(PurchaseOrder.objects.select_related('vendor', 'company'), pk=po_id, status='PAID')
+
+    form = PurchaseCreditNoteForm(request.POST or None, company=po.company if po else None)
+    if request.method == 'POST' and po:
+        lines, errors = _credit_note_lines(request, po)
+        for e in errors:
+            messages.error(request, e)
+        if form.is_valid() and not errors:
+            with transaction.atomic():
+                # Lock batches so a sale can't take the same units meanwhile
+                locked = {i.pk: i for i in PurchaseItem.objects.select_for_update().filter(purchase_order=po)}
+                short = [i.product.name for i, qty, _ in lines if qty > locked[i.pk].remaining_quantity]
+                if short:
+                    messages.error(request, f"สต็อกเปลี่ยนระหว่างบันทึก กรุณาลองใหม่: {', '.join(short)}")
+                else:
+                    cn = form.save(commit=False)
+                    cn.company = po.company
+                    cn.purchase_order = po
+                    cn.tax_include = po.tax_include
+                    cn.tax_percent = po.tax_percent
+                    cn.created_by = request.user
+                    cn.save()
+                    for item, qty, price in lines:
+                        PurchaseCreditNoteItem.objects.create(
+                            credit_note=cn, purchase_item=item, product=item.product, quantity=qty, unit_cost=price)
+                        # .update() bypasses PurchaseItem.save(), which recalculates the PO
+                        PurchaseItem.objects.filter(pk=item.pk).update(remaining_quantity=F('remaining_quantity') - qty)
+                    cn.calculate_totals()
+                    for f in request.FILES.getlist('attachments'):
+                        PurchaseCreditNoteAttachment.objects.create(credit_note=cn, file=f)
+                    credited = sum(c.total_amount for c in po.credit_notes.filter(status='ISSUED'))
+                    if credited > po.total_amount:
+                        transaction.set_rollback(True)
+                        messages.error(request, f"ยอดลดหนี้รวม {credited:,.2f} เกินยอดใบกำกับเดิม {po.total_amount:,.2f} "
+                                                f"(ใบนี้มีส่วนลด/ลดหนี้ไปแล้ว) กรุณาปรับราคาต่อหน่วย")
+                    else:
+                        messages.success(request, f"สร้างใบลดหนี้ {cn.credit_note_number} เรียบร้อย — ตัดสต็อกแล้ว")
+                        return redirect('purchase_credit_note_detail', pk=cn.pk)
+        for field, errs in form.errors.items():
+            for e in errs:
+                messages.error(request, f"{form.fields[field].label if field in form.fields else field}: {e}")
+
+    po_items = []
+    if po:
+        for item in po.purchase_items.select_related('product').order_by('id'):
+            item.credited_qty = sum(
+                c.quantity for c in item.credit_note_items.all() if c.credit_note.status == 'ISSUED')
+            item.input_qty = request.POST.get(f'qty_{item.pk}', '')
+            item.input_price = request.POST.get(f'price_{item.pk}', item.unit_cost)
+            po_items.append(item)
+
+    context = {
+        'form': form,
+        'po': po,
+        'po_items': po_items,
+        'purchase_orders': PurchaseOrder.objects.filter(status='PAID').select_related('vendor', 'company')
+                                                .order_by('-order_date', '-id'),
+    }
+    return render(request, 'purchase_credit_note_form.html', context)
+
+
+@login_required
+def purchase_credit_note_detail_view(request, pk):
+    cn = get_object_or_404(PurchaseCreditNote.objects.select_related('purchase_order__vendor', 'company'), pk=pk)
+
+    if request.method == 'POST' and request.POST.get('action') == 'upload':
+        files = request.FILES.getlist('attachments')
+        for f in files:
+            PurchaseCreditNoteAttachment.objects.create(credit_note=cn, file=f)
+        messages.success(request, f"เพิ่มไฟล์แนบ {len(files)} ไฟล์เรียบร้อย") if files else messages.error(request, "กรุณาเลือกไฟล์")
+        return redirect('purchase_credit_note_detail', pk=cn.pk)
+
+    if request.method == 'POST' and request.POST.get('action') == 'delete_attachment':
+        att = get_object_or_404(PurchaseCreditNoteAttachment, pk=request.POST.get('attachment_id'), credit_note=cn)
+        att.file.delete(save=False)
+        att.delete()
+        messages.success(request, "ลบไฟล์แนบเรียบร้อย")
+        return redirect('purchase_credit_note_detail', pk=cn.pk)
+
+    if request.method == 'POST' and request.POST.get('action') == 'cancel':
+        if cn.status == 'CANCELLED':
+            messages.error(request, "ใบลดหนี้นี้ถูกยกเลิกไปแล้ว")
+        else:
+            with transaction.atomic():
+                # Returned units go back into their original batches
+                for line in cn.items.all():
+                    PurchaseItem.objects.select_for_update().filter(pk=line.purchase_item_id).update(
+                        remaining_quantity=F('remaining_quantity') + line.quantity)
+                cn.status = 'CANCELLED'
+                _apply_cancellation(cn, request, suffix_fields=['credit_note_number', 'tax_sequence_number'],
+                                    stock_reverser=lambda obj: None)
+            messages.success(request, "ยกเลิกใบลดหนี้เรียบร้อย — คืนสต็อกกลับแล้ว")
+        return redirect('purchase_credit_note_detail', pk=cn.pk)
+
+    return render(request, 'purchase_credit_note_detail.html', {
+        'cn': cn, 'items': cn.items.select_related('product'), 'attachments': cn.attachments.all()})
+
+
+@login_required
+def purchase_credit_note_pdf_view(request, pk):
+    """Same layout as the sales credit note; the party box shows the vendor (ticket #10)."""
+    cn = get_object_or_404(PurchaseCreditNote.objects.select_related('purchase_order__vendor', 'company'), pk=pk)
+    po = cn.purchase_order
+    vendor = po.vendor
+    lines = [{
+        'code': ln.product.sku or '-', 'name': ln.product.name, 'note': '',
+        'qty': ln.quantity, 'price': ln.unit_cost, 'total': ln.total_price,
+    } for ln in cn.items.select_related('product').order_by('id')]
+    context = {
+        'company': cn.company,
+        'doc_title': 'ใบลดหนี้ / ใบกำกับภาษี',
+        'title_small': False,
+        # Vendors have no code in the system yet, so รหัสลูกค้า stays blank
+        'party_rows': [
+            [('รหัสลูกค้า', ''), ('เลขผู้เสียภาษี', vendor.tax_id)],
+            [('นามลูกค้า', vendor.name),
+             ('สาขา', f"สาขาที่ {vendor.branch_number}" if vendor.branch_number else 'สำนักงานใหญ่')],
+            [('ที่อยู่', vendor.address)],
+            [('หมายเหตุ', ' '.join(x for x in [cn.reason, cn.notes or ''] if x))],
+        ],
+        'info_rows': [
+            ('วันที่', cn.issue_date.strftime('%d/%m/%Y')), ('เลขที่ใบลดหนี้', cn.credit_note_number),
+            ('ตามใบกำกับเลขที่', po.vendor_invoice_number or po.po_number),
+            ('ตามใบกำกับลงวันที่', po.order_date.strftime('%d/%m/%Y') if po.order_date else ''),
+        ],
+        'totals_rows': [
+            ('ยอดรวมตามใบกำกับเดิม', cn.original_pre_vat),
+            ('ยอดรวมตามใบกำกับที่ถูกต้อง', cn.original_pre_vat - cn.pre_vat_amount),
+            ('คงเหลือที่เป็นผลต่าง', cn.pre_vat_amount),
+            (f'ภาษีมูลค่าเพิ่ม {cn.tax_percent:.0f}%', cn.tax_amount),
+        ],
+        'net_total': cn.total_amount,
+        'show_payment': False,
+        'sig_labels': CREDIT_NOTE_SIGNATURES,
+        'remark_note': '',
+    }
+    pdf_file = _render_sales_doc_pdf(request, context, lines)
+    response = HttpResponse(pdf_file, content_type='application/pdf')
+    response['Content-Disposition'] = f'attachment; filename="CreditNote_{cn.credit_note_number}.pdf"'
+    return response
+
 
 @login_required
 def product_mapping_view(request):
@@ -1190,6 +1729,30 @@ def product_mapping_suggest_view(request):
         return JsonResponse(resp)
 
 
+def _credit_notes_for_report(company_filter, start_date, end_date, report_basis):
+    """Issued purchase credit notes in the period — same date basis as purchase orders."""
+    qs = PurchaseCreditNote.objects.filter(status='ISSUED', **company_filter).select_related('purchase_order__vendor')
+    if report_basis == 'create_date':
+        return qs.filter(issue_date__range=[start_date, end_date])
+    return qs.filter(tax_sender_date__range=[start_date, end_date])
+
+
+def _expenses_for_report(company_filter, start_date, end_date, report_basis):
+    """Expenses with input VAT in the period — same date basis as purchase orders (ticket #23)."""
+    qs = Transaction.objects.filter(type='EXPENSE', tax_amount__gt=0, **company_filter).select_related('vendor')
+    if report_basis == 'create_date':
+        return qs.filter(transaction_date__range=[start_date, end_date]).order_by('transaction_date', 'id')
+    return qs.filter(tax_sender_date__range=[start_date, end_date]).order_by('tax_sender_date', 'id')
+
+
+def _sales_credit_notes_for_report(company_filter, start_date, end_date, report_basis):
+    """Issued sales credit notes in the period — same date basis as sales tax invoices."""
+    qs = SalesCreditNote.objects.filter(status='ISSUED', **company_filter).select_related('invoice__vendor')
+    if report_basis == 'create_date':
+        return qs.filter(issue_date__range=[start_date, end_date])
+    return qs.filter(tax_sender_date__range=[start_date, end_date])
+
+
 def report_dashboard_view(request):
     form = ReportFilterForm(request.POST or None)
     
@@ -1221,11 +1784,20 @@ def report_dashboard_view(request):
                                    .exclude(tax_sender_date__isnull=True) \
                                    .order_by('tax_sender_date')
 
-            return generate_purchase_tax_report(queryset, company_name_for_report, start_date, end_date, report_basis)
+            cn_qs = _credit_notes_for_report(company_filter, start_date, end_date, report_basis)
+            exp_qs = _expenses_for_report(company_filter, start_date, end_date, report_basis)
+            report_company = target_company or company_name_for_report
+            if request.POST.get('format') == 'pdf':
+                return generate_purchase_tax_pdf(queryset, report_company, start_date, end_date, report_basis,
+                                                 credit_notes=cn_qs, base_url=request.build_absolute_uri('/'),
+                                                 expenses=exp_qs)
+            return generate_purchase_tax_report(queryset, report_company, start_date, end_date, report_basis,
+                                                credit_notes=cn_qs, expenses=exp_qs)
             
         # --- Report 2: Sales Tax ---
         elif report_type == 'sales_tax':
-            queryset = Invoice.objects.filter(status='BILLED', **company_filter)
+            # Quotations, billing and delivery notes only move stock
+            queryset = Invoice.objects.filter(status='BILLED', doc_type__in=Invoice.TAX_DOC_TYPES, **company_filter)
 
             if report_basis == 'create_date':
                 queryset = queryset.filter(invoice_date__range=[start_date, end_date]).order_by('invoice_date', 'invoice_number')
@@ -1234,13 +1806,28 @@ def report_dashboard_view(request):
                                    .exclude(tax_sender_date__isnull=True) \
                                    .order_by('tax_sender_date', 'invoice_number')
             
-            return generate_sales_tax_report(queryset, company_name_for_report, start_date, end_date, report_basis)
+            scn_qs = _sales_credit_notes_for_report(company_filter, start_date, end_date, report_basis)
+            if request.POST.get('format') == 'pdf':
+                return generate_sales_tax_pdf(queryset, target_company or company_name_for_report, start_date, end_date,
+                                              report_basis, credit_notes=scn_qs, base_url=request.build_absolute_uri('/'))
+            return generate_sales_tax_report(queryset, target_company or company_name_for_report, start_date, end_date,
+                                             report_basis, credit_notes=scn_qs)
 
         # --- Report 3: Stock Report ---
         elif report_type == 'stock_report':
-            # Note: Stock report usually needs a specific company to make sense of 'Actual Stock'.
-            # If 'all', it aggregates everything.
-            return generate_stock_report(target_company, start_date, end_date) # target_company might be None
+            # No product picked = every product with stock or movement (ticket #21)
+            product_ids = [int(p) for p in request.POST.getlist('products') if p.isdigit()]
+            if request.POST.get('format') == 'pdf':
+                return generate_stock_report_pdf(target_company, start_date, end_date, product_ids,
+                                                 base_url=request.build_absolute_uri('/'))
+            return generate_stock_report(target_company, start_date, end_date, product_ids)
+
+        # --- Report 5: Company expenses by category (ticket #23) ---
+        elif report_type == 'expense_report':
+            if request.POST.get('format') == 'pdf':
+                return generate_expense_report_pdf(target_company, start_date, end_date,
+                                                   base_url=request.build_absolute_uri('/'))
+            return generate_expense_report(target_company, start_date, end_date)
 
         # --- Report 4: Combined Tax Report (NEW) ---
         elif report_type == 'combined_tax':
@@ -1250,7 +1837,7 @@ def report_dashboard_view(request):
             po_qs = PurchaseOrder.objects.filter(status='PAID', **company_filter)
             
             # B. Sales
-            inv_qs = Invoice.objects.filter(status='BILLED', **company_filter)
+            inv_qs = Invoice.objects.filter(status='BILLED', doc_type__in=Invoice.TAX_DOC_TYPES, **company_filter)
 
             # Apply Date Filters
             if report_basis == 'create_date':
@@ -1260,40 +1847,292 @@ def report_dashboard_view(request):
                 po_qs = po_qs.filter(tax_sender_date__range=[start_date, end_date]).exclude(tax_sender_date__isnull=True)
                 inv_qs = inv_qs.filter(tax_sender_date__range=[start_date, end_date]).exclude(tax_sender_date__isnull=True)
 
-            return generate_combined_tax_report(po_qs, inv_qs, company_name_for_report, start_date, end_date, report_basis)
+            cn_qs = _credit_notes_for_report(company_filter, start_date, end_date, report_basis)
+            scn_qs = _sales_credit_notes_for_report(company_filter, start_date, end_date, report_basis)
+            po_qs = po_qs.select_related('vendor')
+            inv_qs = inv_qs.select_related('vendor')
+            exp_qs = _expenses_for_report(company_filter, start_date, end_date, report_basis)
+            report_company = target_company or company_name_for_report
+            if request.POST.get('format') == 'pdf':
+                return generate_combined_tax_pdf(po_qs, inv_qs, report_company, start_date, end_date, report_basis,
+                                                 credit_notes=cn_qs, sales_credit_notes=scn_qs,
+                                                 base_url=request.build_absolute_uri('/'), expenses=exp_qs)
+            return generate_combined_tax_report(po_qs, inv_qs, report_company, start_date, end_date, report_basis,
+                                                credit_notes=cn_qs, sales_credit_notes=scn_qs, expenses=exp_qs)
 
     context = {
         'form': form,
-        'page_title': 'Reports Center'
+        'page_title': 'Reports Center',
+        'products': Product.objects.order_by('sku').only('pk', 'sku', 'name'),
     }
     return render(request, 'reports.html', context)
 
+INVOICE_PDF_ITEM_LINES = 28
+
+# Number label in the top-right box, per document type
+DOC_NUMBER_LABELS = {
+    'QUOTATION': 'เลขที่ใบเสนอราคา', 'BILLING': 'เลขที่ใบแจ้งหนี้', 'DELIVERY': 'เลขที่ใบส่งของ',
+}
+# Signature boxes, left to right (ticket #9)
+OFFER_SIGNATURES = ['ผู้สั่งซื้อสินค้า', 'ผู้เสนอราคา', 'ผู้ตรวจสอบ', 'ผู้อนุมัติ']
+SALE_SIGNATURES = ['ผู้รับสินค้า', 'ผู้ส่งสินค้า', 'ผู้รับเงิน', 'ผู้ตรวจสอบ']
+CREDIT_NOTE_SIGNATURES = ['ผู้ส่งคืนสินค้า', 'ผู้รับคืนสินค้า', 'ผู้ตรวจสอบ', 'ผู้อนุมัติ']
+DOC_FILE_PREFIX = {
+    'QUOTATION': 'Quotation', 'BILLING': 'BillingNote', 'DELIVERY': 'DeliveryNote', 'DEPOSIT': 'Deposit',
+}
+
+
+def _doc_title(invoice, is_abbreviated=False):
+    if invoice.doc_type in ('RECEIPT', 'ABBREVIATED'):
+        return "ใบเสร็จรับเงิน / ใบกำกับภาษี" + ("อย่างย่อ" if is_abbreviated else "")
+    return invoice.get_doc_type_display()
+
+
+def _doc_info_rows(invoice):
+    """Top-right box rows (label, value) for a sales document."""
+    date = invoice.invoice_date.strftime('%d/%m/%Y') if invoice.invoice_date else ''
+    due = invoice.due_date.strftime('%d/%m/%Y') if invoice.due_date else ''
+    if invoice.doc_type in ('QUOTATION', 'BILLING'):
+        seller = 'ผู้เสนอราคา' if invoice.doc_type == 'QUOTATION' else 'พนักงานขาย'
+        return [('วันที่', date), (DOC_NUMBER_LABELS[invoice.doc_type], invoice.invoice_number),
+                (seller, invoice.saleperson), ('เงื่อนไขการชำระเงิน', invoice.payment_terms), ('วันที่ครบกำหนด', due)]
+    ref = invoice.platform_order_id or (invoice.source.invoice_number if invoice.source_id else '')
+    return [('วันที่', date), (DOC_NUMBER_LABELS.get(invoice.doc_type, 'เลขที่ใบกำกับภาษี'), invoice.invoice_number),
+            ('พนักงานขาย', invoice.saleperson), ('อ้างอิง', ref)]
+
+
+def _render_sales_doc_pdf(request, context, lines):
+    """Shared A4 layout (2 copies) for every sales document and the sales credit note."""
+    used_lines = len(lines) + sum(1 for ln in lines if ln['note'])
+    # Pad to a fixed number of lines so the items box never changes size
+    context['filler_rows'] = range(max(INVOICE_PDF_ITEM_LINES - used_lines, 0))
+    context['lines'] = lines
+    html_string = render_to_string('pdf/invoice_print.html', context)
+    return weasyprint.HTML(string=html_string, base_url=request.build_absolute_uri('/')).write_pdf()
+
+
 @login_required
 def invoice_pdf_view(request, pk):
-    invoice = get_object_or_404(Invoice, pk=pk)
-    is_abbreviated = bool(request.GET.get('abbr'))
+    invoice = get_object_or_404(Invoice.objects.select_related('company', 'vendor', 'source'), pk=pk)
+    return invoice_pdf_response(request, invoice)
 
-    if not invoice.is_printed:
-        invoice.is_printed = True
-        invoice.status = 'BILLED'
-    invoice.print_datetime = timezone.now()
-    invoice.save(update_fields=['is_printed', 'print_datetime', 'status'])
 
+def invoice_pdf_response(request, invoice, mark_printed=True):
+    """The sales document PDF. The staff portal passes mark_printed=False: it only views."""
+    is_abbreviated = invoice.doc_type == 'ABBREVIATED' or (invoice.doc_type == 'RECEIPT' and bool(request.GET.get('abbr')))
+
+    if mark_printed:
+        if not invoice.is_printed:
+            invoice.is_printed = True
+            # Only an unprinted document becomes billed; cancelled/converted stay as they are
+            if invoice.status == 'UNPRINTED':
+                invoice.status = 'BILLED'
+        invoice.print_datetime = timezone.now()
+        invoice.save(update_fields=['is_printed', 'print_datetime', 'status'])
+
+    lines = [{
+        'code': (it.product.sku if it.product else it.sku) or '-',
+        'name': it.product.name if it.product else it.item_name,
+        'note': it.note, 'qty': it.quantity, 'price': it.unit_price, 'total': it.total_price,
+    } for it in invoice.invoice_items.select_related('product').order_by('id')]
     context = {
         'invoice': invoice,
-        'items': invoice.invoice_items.all(),
         'company': invoice.company,
-        'is_abbreviated': is_abbreviated,
+        'doc_title': _doc_title(invoice, is_abbreviated),
+        'title_small': is_abbreviated or invoice.doc_type == 'DEPOSIT',
+        'info_rows': _doc_info_rows(invoice),
+        # รวมเป็นเงิน = value before VAT, after discount, so the rows add up to the net
+        'totals_rows': [
+            ('ส่วนลด', invoice.discount_amount),
+            ('รวมเป็นเงิน', invoice.grand_total - invoice.tax_amount),
+            (f'ภาษีมูลค่าเพิ่ม {invoice.tax_percent:.0f}%', invoice.tax_amount),
+        ],
+        'net_total': invoice.grand_total,
+        'net_en': 'Net Value',
+        'show_payment': True,
+        'remark_note': invoice.notes,
+        'sig_labels': OFFER_SIGNATURES if invoice.doc_type in ('QUOTATION', 'BILLING') else SALE_SIGNATURES,
     }
-
-    html_string = render_to_string('pdf/invoice_print.html', context)
-    base_url = request.build_absolute_uri('/')
-    pdf_file = weasyprint.HTML(string=html_string, base_url=base_url).write_pdf()
+    pdf_file = _render_sales_doc_pdf(request, context, lines)
 
     response = HttpResponse(pdf_file, content_type='application/pdf')
     suffix = '_Abbr' if is_abbreviated else ''
-    filename = f"Invoice_{invoice.invoice_number}{suffix}.pdf"
+    filename = f"{DOC_FILE_PREFIX.get(invoice.doc_type, 'Invoice')}_{invoice.invoice_number}{suffix}.pdf"
     response['Content-Disposition'] = f'attachment; filename="{filename}"'
+    return response
+
+
+# --- Sales credit notes (ใบลดหนี้ / ใบกำกับภาษี) ---
+
+CREDITABLE_DOC_TYPES = ('RECEIPT', 'ABBREVIATED')
+
+
+def _sales_returned_qty(invoice_item, exclude_note=None):
+    qs = invoice_item.credit_note_items.filter(credit_note__status='ISSUED')
+    if exclude_note:
+        qs = qs.exclude(credit_note=exclude_note)
+    return sum(q.quantity for q in qs)
+
+
+def _sales_credit_lines(request, invoice):
+    """Read qty_<item id>/price_<item id> inputs for each product line of the invoice; returns (lines, errors)."""
+    lines, errors = [], []
+    for item in invoice.invoice_items.filter(product__isnull=False).select_related('product').order_by('id'):
+        raw_qty = (request.POST.get(f'qty_{item.pk}') or '').strip()
+        if not raw_qty or raw_qty == '0':
+            continue
+        try:
+            qty = int(raw_qty)
+            price = Decimal(request.POST.get(f'price_{item.pk}') or item.unit_price)
+        except (ValueError, ArithmeticError):
+            errors.append(f"{item.product.name}: จำนวนหรือราคาไม่ถูกต้อง")
+            continue
+        returnable = item.quantity - _sales_returned_qty(item)
+        if qty < 0 or price < 0:
+            errors.append(f"{item.product.name}: จำนวนและราคาต้องไม่ติดลบ")
+        elif qty > returnable:
+            errors.append(f"{item.product.name}: รับคืนได้ไม่เกิน {returnable} ชิ้น")
+        else:
+            lines.append((item, qty, price))
+    if not lines and not errors:
+        errors.append("กรุณาใส่จำนวนสินค้าที่รับคืนอย่างน้อย 1 รายการ")
+    return lines, errors
+
+
+@login_required
+def sales_credit_note_list_view(request):
+    notes = SalesCreditNote.objects.select_related('invoice', 'invoice__vendor', 'company')
+    if request.GET.get('show_cancelled') != '1':
+        notes = notes.exclude(status='CANCELLED')
+    return render(request, 'sales_credit_note_list.html', {'notes': notes})
+
+
+@login_required
+def sales_credit_note_create_view(request):
+    invoice = None
+    inv_id = request.POST.get('invoice') or request.GET.get('inv')
+    if inv_id:
+        invoice = get_object_or_404(Invoice.objects.select_related('vendor', 'company').exclude(status='CANCELLED'),
+                                    pk=inv_id, doc_type__in=CREDITABLE_DOC_TYPES)
+
+    form = SalesCreditNoteForm(request.POST or None, company=invoice.company if invoice else None,
+                               initial={'saleperson': invoice.saleperson} if invoice else None)
+    if request.method == 'POST' and invoice:
+        lines, errors = _sales_credit_lines(request, invoice)
+        for e in errors:
+            messages.error(request, e)
+        if form.is_valid() and not errors:
+            with transaction.atomic():
+                cn = form.save(commit=False)
+                cn.company = invoice.company
+                cn.invoice = invoice
+                cn.tax_include = invoice.tax_include
+                cn.tax_percent = invoice.tax_percent
+                cn.created_by = request.user
+                cn.save()
+                for item, qty, price in lines:
+                    SalesCreditNoteItem.objects.create(
+                        credit_note=cn, invoice_item=item, product=item.product, quantity=qty, unit_price=price)
+                    if item.purchase_item_id:
+                        # Returned units go back into the batch they were sold from
+                        PurchaseItem.objects.select_for_update().filter(pk=item.purchase_item_id).update(
+                            remaining_quantity=F('remaining_quantity') + qty)
+                cn.calculate_totals()
+                credited = sum(c.total_amount for c in invoice.credit_notes.filter(status='ISSUED'))
+                if credited > invoice.grand_total:
+                    transaction.set_rollback(True)
+                    messages.error(request, f"ยอดลดหนี้รวม {credited:,.2f} เกินยอดใบกำกับเดิม {invoice.grand_total:,.2f} "
+                                            f"กรุณาปรับราคาต่อหน่วย")
+                else:
+                    messages.success(request, f"สร้างใบลดหนี้ {cn.credit_note_number} เรียบร้อย — คืนสินค้าเข้าสต็อกแล้ว")
+                    return redirect('sales_credit_note_detail', pk=cn.pk)
+        for field, errs in form.errors.items():
+            for e in errs:
+                messages.error(request, f"{form.fields[field].label if field in form.fields else field}: {e}")
+
+    inv_items = []
+    if invoice:
+        for item in invoice.invoice_items.filter(product__isnull=False).select_related('product').order_by('id'):
+            item.credited_qty = _sales_returned_qty(item)
+            item.returnable = item.quantity - item.credited_qty
+            item.input_qty = request.POST.get(f'qty_{item.pk}', '')
+            item.input_price = request.POST.get(f'price_{item.pk}', item.unit_price)
+            inv_items.append(item)
+
+    context = {
+        'form': form,
+        'invoice': invoice,
+        'inv_items': inv_items,
+        'invoices': Invoice.objects.filter(doc_type__in=CREDITABLE_DOC_TYPES).exclude(status='CANCELLED')
+                                   .select_related('vendor', 'company').order_by('-invoice_date', '-id')[:2000],
+    }
+    return render(request, 'sales_credit_note_form.html', context)
+
+
+@login_required
+def sales_credit_note_detail_view(request, pk):
+    cn = get_object_or_404(SalesCreditNote.objects.select_related('invoice__vendor', 'company'), pk=pk)
+
+    if request.method == 'POST' and request.POST.get('action') == 'cancel':
+        if cn.status == 'CANCELLED':
+            messages.error(request, "ใบลดหนี้นี้ถูกยกเลิกไปแล้ว")
+            return redirect('sales_credit_note_detail', pk=cn.pk)
+        with transaction.atomic():
+            lines = list(cn.items.select_related('invoice_item', 'product'))
+            batch_ids = [ln.invoice_item.purchase_item_id for ln in lines if ln.invoice_item.purchase_item_id]
+            locked = {b.pk: b for b in PurchaseItem.objects.select_for_update().filter(pk__in=batch_ids)}
+            need = {}
+            for ln in lines:
+                if ln.invoice_item.purchase_item_id:
+                    need[ln.invoice_item.purchase_item_id] = need.get(ln.invoice_item.purchase_item_id, 0) + ln.quantity
+            short = [str(locked[b].product.name) for b, q in need.items() if locked[b].remaining_quantity < q]
+            if short:
+                messages.error(request, f"ยกเลิกไม่ได้: สินค้าที่รับคืนถูกขายออกไปแล้ว ({', '.join(short)})")
+                return redirect('sales_credit_note_detail', pk=cn.pk)
+            # Returned units leave stock again
+            for b, q in need.items():
+                PurchaseItem.objects.filter(pk=b).update(remaining_quantity=F('remaining_quantity') - q)
+            cn.status = 'CANCELLED'
+            _apply_cancellation(cn, request, suffix_fields=['credit_note_number', 'tax_sequence_number'],
+                                stock_reverser=lambda obj: None)
+        messages.success(request, "ยกเลิกใบลดหนี้เรียบร้อย — ตัดสต็อกที่รับคืนออกแล้ว")
+        return redirect('sales_credit_note_detail', pk=cn.pk)
+
+    return render(request, 'sales_credit_note_detail.html', {'cn': cn, 'items': cn.items.select_related('product')})
+
+
+@login_required
+def sales_credit_note_pdf_view(request, pk):
+    cn = get_object_or_404(SalesCreditNote.objects.select_related('invoice__vendor', 'company'), pk=pk)
+    inv = cn.invoice
+    lines = [{
+        'code': ln.product.sku or '-', 'name': ln.product.name, 'note': ln.invoice_item.note,
+        'qty': ln.quantity, 'price': ln.unit_price, 'total': ln.total_price,
+    } for ln in cn.items.select_related('product', 'invoice_item').order_by('id')]
+    context = {
+        'invoice': inv,
+        'company': cn.company,
+        'doc_title': 'ใบลดหนี้ / ใบกำกับภาษี',
+        'title_small': False,
+        'info_rows': [
+            ('วันที่', cn.issue_date.strftime('%d/%m/%Y')), ('เลขที่ใบรับคืน', cn.credit_note_number),
+            ('พนักงานขาย', cn.saleperson), ('ตามใบกำกับเลขที่', inv.invoice_number),
+            ('ตามใบกำกับลงวันที่', inv.invoice_date.strftime('%d/%m/%Y') if inv.invoice_date else ''),
+        ],
+        'totals_rows': [
+            ('ยอดรวมตามใบกำกับเดิม', cn.original_pre_vat),
+            ('ยอดรวมตามใบกำกับที่ถูกต้อง', cn.original_pre_vat - cn.pre_vat_amount),
+            ('คงเหลือที่เป็นผลต่าง', cn.pre_vat_amount),
+            (f'ภาษีมูลค่าเพิ่ม {cn.tax_percent:.0f}%', cn.tax_amount),
+        ],
+        'net_total': cn.total_amount,
+        'show_payment': False,
+        'sig_labels': CREDIT_NOTE_SIGNATURES,
+        'remark_note': ' '.join(x for x in [cn.reason, cn.notes or ''] if x),
+    }
+    pdf_file = _render_sales_doc_pdf(request, context, lines)
+    response = HttpResponse(pdf_file, content_type='application/pdf')
+    response['Content-Disposition'] = f'attachment; filename="SalesCreditNote_{cn.credit_note_number}.pdf"'
     return response
 
 @login_required
@@ -1489,7 +2328,7 @@ def get_source_details(request):
         data['vendor_name'] = obj.vendor.name
     elif source_type == 'trans':
         obj = Transaction.objects.get(id=source_id)
-        data['amount'] = obj.amount
+        data['amount'] = obj.net_amount  # ยอดก่อนภาษี หลังส่วนลด
         data['vendor_id'] = obj.vendor.id if obj.vendor else None
         data['vendor_name'] = obj.vendor.name if obj.vendor else ''
         
@@ -1807,7 +2646,7 @@ def _write_invoice_copy(ws, start_row, invoice, items, is_original, is_abbreviat
     # --- Header: company info (A-E) | doc title (F-H) ---
     _xl_set(ws, r, 1, company.name if company else "-",
             font=_xl_font(16, True), align=left, merge_to_col=5)
-    title = "ใบเสร็จรับเงิน / ใบกำกับภาษี" + ("อย่างย่อ" if is_abbreviated else "")
+    title = _doc_title(invoice, is_abbreviated)
     _xl_set(ws, r, 6, title, font=_xl_font(12, True), align=right, merge_to_col=8)
     ws.row_dimensions[r].height = 28
 
@@ -1841,12 +2680,8 @@ def _write_invoice_copy(ws, start_row, invoice, items, is_original, is_abbreviat
         ("ที่อยู่:", str(cust_address).replace('\r\n', ' ').replace('\n', ' ')),
         ("เลขผู้เสียภาษี:", str(cust_taxid)),
     ]
-    invoice_info_rows = [
-        ("วันที่:", invoice.invoice_date.strftime('%d/%m/%Y') if invoice.invoice_date else "-"),
-        ("เลขที่ใบกำกับภาษี:", invoice.invoice_number or "-"),
-        ("พนักงานขาย:", str(invoice.saleperson or "-")),
-        ("อ้างอิง:", str(invoice.platform_order_id or "-")),
-    ]
+    # Same box as the PDF; Excel has room for four rows
+    invoice_info_rows = [(f"{label}:", str(value or "-")) for label, value in _doc_info_rows(invoice)[:4]]
 
     box_top = r
     for i in range(4):
@@ -1886,16 +2721,23 @@ def _write_invoice_copy(ws, start_row, invoice, items, is_original, is_abbreviat
     ws.row_dimensions[r].height = 22
 
     r += 1
-    item_count = len(items)
-    rows_to_render = max(item_count, 5)
+    # Each item is one line, plus a note sub-row only when the note is filled
+    lines = []
+    for i, it in enumerate(items, 1):
+        lines.append((i, it))
+        if (it.note or '').strip():
+            lines.append((None, it.note.strip()))
+    rows_to_render = max(len(lines), 5)
     items_first_row = r
 
     for i in range(rows_to_render):
-        if i < item_count:
-            it = items[i]
+        if i < len(lines) and lines[i][0] is None:
+            _xl_set(ws, r, 3, lines[i][1], font=_xl_font(11), align=left, merge_to_col=4)
+        elif i < len(lines):
+            seq, it = lines[i]
             sku = (it.product.sku if it.product else it.sku) or "-"
             name = (it.product.name if it.product else it.item_name) or "-"
-            _xl_set(ws, r, 1, i + 1, font=_xl_font(11), align=center)
+            _xl_set(ws, r, 1, seq, font=_xl_font(11), align=center)
             _xl_set(ws, r, 2, sku, font=_xl_font(11), align=left)
             _xl_set(ws, r, 3, name, font=_xl_font(11), align=left, merge_to_col=4)
             _xl_set(ws, r, 5, it.quantity, font=_xl_font(11), align=center)
@@ -1938,10 +2780,6 @@ def _write_invoice_copy(ws, start_row, invoice, items, is_original, is_abbreviat
     _xl_set(ws, r, 8, float(invoice.discount_amount or 0), font=_xl_font(11), align=right,
             number_format='#,##0.00')
 
-    r += 1
-    _xl_set(ws, r, 6, "ค่าขนส่ง", font=_xl_font(11), align=right, merge_to_col=7)
-    _xl_set(ws, r, 8, float(invoice.shipping_cost or 0), font=_xl_font(11), align=right,
-            number_format='#,##0.00')
 
     r += 1
     vat_pct = int(invoice.tax_percent or 0)
@@ -1959,7 +2797,7 @@ def _write_invoice_copy(ws, start_row, invoice, items, is_original, is_abbreviat
     ws.cell(row=r, column=7).fill = gray
     totals_bottom = r
 
-    # Borders for totals table (right side cols F-H, all 5 rows)
+    # Borders for totals table (right side cols F-H, all 4 rows)
     for row in range(totals_top, totals_bottom + 1):
         for col in range(6, 9):
             ws.cell(row=row, column=col).border = Border(top=_THIN, bottom=_THIN, left=_THIN, right=_THIN)
@@ -2003,7 +2841,7 @@ def _write_invoice_copy(ws, start_row, invoice, items, is_original, is_abbreviat
 def invoice_excel_view(request, pk):
     invoice = get_object_or_404(Invoice, pk=pk)
     items = list(invoice.invoice_items.all())
-    is_abbreviated = bool(request.GET.get('abbr'))
+    is_abbreviated = invoice.doc_type == 'ABBREVIATED' or (invoice.doc_type == 'RECEIPT' and bool(request.GET.get('abbr')))
 
     wb = openpyxl.Workbook()
     ws = wb.active

@@ -54,7 +54,7 @@ def _invoice_qs(company_id, from_date, to_date):
 
 
 def _purchase_qs(company_id, from_date, to_date):
-    qs = PurchaseOrder.objects.filter(order_date__gte=from_date, order_date__lte=to_date)
+    qs = PurchaseOrder.objects.filter(order_date__gte=from_date, order_date__lte=to_date).exclude(status='PENDING_REVIEW')
     if company_id:
         qs = qs.filter(company_id=company_id)
     return qs
@@ -168,7 +168,7 @@ def get_purchase_vs_sales(company_id=None, months: int = 6) -> list[dict]:
         from_date = (from_date - timedelta(days=1)).replace(day=1)
 
     inv_qs = Invoice.objects.filter(invoice_date__gte=from_date)
-    po_qs = PurchaseOrder.objects.filter(order_date__gte=from_date)
+    po_qs = PurchaseOrder.objects.filter(order_date__gte=from_date).exclude(status='PENDING_REVIEW')
     if company_id:
         inv_qs = inv_qs.filter(company_id=company_id)
         po_qs = po_qs.filter(company_id=company_id)

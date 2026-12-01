@@ -1,0 +1,120 @@
+{% extends base_template %}
+{% load humanize %}
+{% block title %}เอกสารหน้าร้าน{% endblock %}
+{% block page_title %}เอกสารหน้าร้าน{% endblock %}
+
+{% block content %}
+<div class="container-fluid px-4 py-3">
+
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div class="text-muted small">ใบเสนอราคา ใบเสร็จรับเงิน และหนังสือรับประกันสำหรับลูกค้าหน้าร้าน ค้นหาย้อนหลังได้จากชื่อ เบอร์ เลขที่ หรือ S/N</div>
+    <div class="d-flex gap-2 flex-wrap">
+      {% if is_accounting %}<a href="{% url 'staff_shopdoc_shops' %}" class="btn btn-sm btn-outline-secondary"><i class="bi bi-shop me-1"></i>ตั้งค่าร้าน</a>{% endif %}
+      <a href="{% url 'staff_shopdoc_new' 'quotation' %}" class="btn btn-sm btn-outline-primary"><i class="bi bi-file-earmark-text me-1"></i>ใบเสนอราคา</a>
+      <a href="{% url 'staff_shopdoc_new' 'receipt' %}" class="btn btn-sm btn-primary"><i class="bi bi-receipt me-1"></i>ใบเสร็จรับเงิน</a>
+      <a href="{% url 'staff_shopdoc_new' 'warranty' %}" class="btn btn-sm btn-success"><i class="bi bi-shield-check me-1"></i>หนังสือรับประกัน</a>
+    </div>
+  </div>
+
+  <form method="get" class="card shadow-sm mb-3">
+    <div class="card-body py-2">
+      <div class="row g-2 align-items-end">
+        <div class="col-md-3">
+          <label class="form-label small mb-1">ค้นหา</label>
+          <input type="text" name="q" value="{{ f.q }}" class="form-control form-control-sm" placeholder="เลขที่ / ชื่อลูกค้า / เบอร์ / S/N / สินค้า">
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small mb-1">ร้าน</label>
+          <select name="shop" class="form-select form-select-sm">
+            <option value="">ทุกร้าน</option>
+            {% for s in shops %}<option value="{{ s.pk }}" {% if f.shop == s.pk|stringformat:'s' %}selected{% endif %}>{{ s.name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small mb-1">ประเภท</label>
+          <select name="type" class="form-select form-select-sm">
+            <option value="">ทุกประเภท</option>
+            {% for v, l in doc_types %}<option value="{{ v }}" {% if f.type == v %}selected{% endif %}>{{ l }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="col-md-1">
+          <label class="form-label small mb-1">สถานะ</label>
+          <select name="status" class="form-select form-select-sm">
+            <option value="">ทั้งหมด</option>
+            <option value="ACTIVE" {% if f.status == 'ACTIVE' %}selected{% endif %}>ใช้งาน</option>
+            <option value="CANCELLED" {% if f.status == 'CANCELLED' %}selected{% endif %}>ยกเลิก</option>
+          </select>
+        </div>
+        <div class="col-md-1">
+          <label class="form-label small mb-1">ผู้ออก</label>
+          <select name="user" class="form-select form-select-sm">
+            <option value="">ทุกคน</option>
+            {% for u in users %}<option value="{{ u.pk }}" {% if f.user == u.pk|stringformat:'s' %}selected{% endif %}>{{ u.username }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="col-md-3">
+          <label class="form-label small mb-1">วันที่</label>
+          <div class="input-group input-group-sm">
+            <input type="date" name="date_from" value="{{ f.date_from }}" class="form-control">
+            <span class="input-group-text">ถึง</span>
+            <input type="date" name="date_to" value="{{ f.date_to }}" class="form-control">
+            <button class="btn btn-primary"><i class="bi bi-search"></i></button>
+            <a href="{% url 'staff_shopdoc_list' %}" class="btn btn-outline-secondary" title="ล้างตัวกรอง"><i class="bi bi-x-lg"></i></a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </form>
+
+  <div class="card shadow-sm">
+    <div class="table-responsive">
+      <table class="table table-sm table-hover mb-0 align-middle small">
+        <thead class="table-light">
+          <tr>
+            <th>วันที่</th><th>เลขที่</th><th>ประเภท</th><th>ร้าน</th><th>ลูกค้า</th><th>รายการ</th>
+            <th class="text-end">ยอดรวม</th><th>ผู้ออก</th><th>พิมพ์ล่าสุด</th><th></th>
+          </tr>
+        </thead>
+        <tbody>
+        {% for d in page %}
+          <tr class="{% if d.is_cancelled %}table-secondary text-decoration-line-through{% endif %}">
+            <td class="text-nowrap">{{ d.date|date:"d/m/Y" }}</td>
+            <td class="text-nowrap"><a href="{% url 'staff_shopdoc_edit' d.pk %}" class="fw-semibold">{{ d.number }}</a></td>
+            <td class="text-nowrap">
+              {% if d.doc_type == 'QUOTATION' %}<span class="badge text-bg-light border">ใบเสนอราคา</span>
+              {% elif d.doc_type == 'RECEIPT' %}<span class="badge text-bg-primary">ใบเสร็จ</span>
+              {% else %}<span class="badge text-bg-success">รับประกัน</span>{% endif %}
+              {% if d.is_cancelled %}<span class="badge text-bg-danger">ยกเลิก</span>{% endif %}
+            </td>
+            <td class="text-nowrap">{{ d.shop.name }}</td>
+            <td>{{ d.customer_name|default:"-" }}{% if d.customer_phone %}<div class="text-muted">{{ d.customer_phone }}</div>{% endif %}</td>
+            <td class="text-truncate" style="max-width: 320px">
+              {% if d.is_warranty %}{{ d.product_text }} <span class="text-muted">S/N {{ d.serial_no }}</span>
+              {% else %}{% for it in d.items.all %}{{ it.product_name }}{% if it.detail %} <span class="text-muted">({{ it.detail }})</span>{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}{% endif %}
+            </td>
+            <td class="text-end text-nowrap">{% if not d.is_warranty %}{{ d.total|floatformat:2|intcomma }}{% endif %}</td>
+            <td class="text-nowrap">{{ d.created_by.username|default:"-" }}<div class="text-muted">{{ d.created_at|date:"d/m/y H:i" }}</div></td>
+            <td class="text-nowrap">{% if d.printed_at %}{{ d.printed_by.username }}<div class="text-muted">{{ d.printed_at|date:"d/m/y H:i" }} ({{ d.print_count }})</div>{% else %}<span class="text-muted">ยังไม่พิมพ์</span>{% endif %}</td>
+            <td class="text-nowrap text-end">
+              <a href="{% url 'staff_shopdoc_pdf' d.pk %}" target="_blank" class="btn btn-sm btn-outline-danger" title="เปิด PDF"><i class="bi bi-file-earmark-pdf"></i></a>
+              <a href="{% url 'staff_shopdoc_edit' d.pk %}" class="btn btn-sm btn-outline-secondary" title="เปิด"><i class="bi bi-pencil"></i></a>
+            </td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="10" class="text-center text-muted py-4">ยังไม่มีเอกสาร{% if f.q %}ที่ตรงกับ "{{ f.q }}"{% endif %}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if page.paginator.num_pages > 1 %}
+    <div class="card-footer d-flex justify-content-between align-items-center small">
+      <span class="text-muted">{{ page.paginator.count|intcomma }} รายการ · หน้า {{ page.number }} / {{ page.paginator.num_pages }}</span>
+      <div class="btn-group btn-group-sm">
+        {% if page.has_previous %}<a class="btn btn-outline-secondary" href="?{{ params }}&page={{ page.previous_page_number }}">‹ ก่อนหน้า</a>{% endif %}
+        {% if page.has_next %}<a class="btn btn-outline-secondary" href="?{{ params }}&page={{ page.next_page_number }}">ถัดไป ›</a>{% endif %}
+      </div>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

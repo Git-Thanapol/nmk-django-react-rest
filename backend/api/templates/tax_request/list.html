@@ -1,0 +1,111 @@
+{% extends base_template %}
+{% block title %}คำขอใบกำกับภาษี{% endblock %}
+{% block page_title %}คำขอใบกำกับภาษีจากลูกค้า{% endblock %}
+
+{% block content %}
+<div class="container-fluid px-4 py-3">
+
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div class="d-flex flex-wrap gap-2">
+      <a href="?" class="btn btn-sm {% if not f.status %}btn-primary{% else %}btn-outline-secondary{% endif %}">ทั้งหมด</a>
+      {% for key, label, n in status_counts %}
+        <a href="?status={{ key }}" class="btn btn-sm {% if f.status == key %}btn-primary{% else %}btn-outline-secondary{% endif %}">
+          {{ label }} <span class="badge bg-light text-dark ms-1">{{ n }}</span>
+        </a>
+      {% endfor %}
+    </div>
+    <div class="d-flex gap-2 align-items-center">
+      <a href="/tax-invoice-request/" target="_blank" class="btn btn-sm btn-outline-primary">
+        <i class="bi bi-box-arrow-up-right me-1"></i>เปิดฟอร์มลูกค้า
+      </a>
+      <a href="?{{ export_params }}{% if export_params %}&{% endif %}export=xlsx" class="btn btn-sm btn-outline-success"><i class="bi bi-file-earmark-excel me-1"></i>Excel</a>
+      <a href="?{{ export_params }}{% if export_params %}&{% endif %}export=pdf" class="btn btn-sm btn-outline-danger"><i class="bi bi-file-earmark-pdf me-1"></i>PDF</a>
+      {% if urls.rematch %}
+      <form method="post" action="{% url urls.rematch %}" class="m-0">
+        {% csrf_token %}
+        <button class="btn btn-sm btn-outline-success"><i class="bi bi-arrow-repeat me-1"></i>Match อีกครั้ง</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+
+  <form method="get" class="card shadow-sm mb-3">
+    <div class="card-body row g-2 align-items-end">
+      <div class="col-md-4">
+        <label class="form-label small mb-1">ค้นหา</label>
+        <input type="text" name="q" value="{{ f.q }}" class="form-control form-control-sm" placeholder="ชื่อ / เลขออเดอร์ / เลขภาษี / เบอร์โทร / E-mail">
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small mb-1">สถานะ</label>
+        <select name="status" class="form-select form-select-sm">
+          <option value="">ทั้งหมด</option>
+          {% for key, label in status_choices %}<option value="{{ key }}" {% if f.status == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small mb-1">ช่องทาง</label>
+        <select name="channel" class="form-select form-select-sm">
+          <option value="">ทั้งหมด</option>
+          {% for c in channels %}<option value="{{ c.pk }}" {% if f.channel == c.pk|stringformat:"s" %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small mb-1">วันที่ส่งคำขอ</label>
+        <div class="input-group input-group-sm">
+          <input type="date" name="date_from" value="{{ f.date_from }}" class="form-control">
+          <input type="date" name="date_to" value="{{ f.date_to }}" class="form-control">
+        </div>
+      </div>
+      <div class="col-md-1 d-grid">
+        <button class="btn btn-sm btn-primary">ค้นหา</button>
+      </div>
+    </div>
+  </form>
+
+  <div class="card shadow-sm">
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0">
+        <thead class="table-light">
+          <tr>
+            <th>วันที่ส่ง</th>
+            <th>หมายเลขออเดอร์</th>
+            <th>ช่องทาง</th>
+            <th>ชื่อ / นามบริษัท</th>
+            <th>เลขผู้เสียภาษี</th>
+            <th>เบอร์โทร</th>
+            <th>เอกสารที่ Match</th>
+            <th>สถานะ</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in requests %}
+          <tr>
+            <td class="small text-muted text-nowrap">{{ r.created_at|date:"d/m/Y H:i" }}</td>
+            <td class="fw-semibold">{{ r.order_id }}</td>
+            <td class="small">{{ r.channel.name }}</td>
+            <td>{{ r.name }}{% if r.customer_type == 'COMPANY' %}<div class="small text-muted">{{ r.branch_label }}</div>{% endif %}</td>
+            <td class="small">{{ r.tax_id }}</td>
+            <td class="small">{{ r.phone }}</td>
+            <td class="small">
+              {% for inv in r.invoices.all %}
+                {% if portal == 'acc' %}<a href="{% url 'invoice_edit' inv.pk %}" target="_blank">{{ inv.invoice_number }}</a>{% else %}<a href="{% url 'staff_tax_request_invoice_pdf' r.pk inv.pk %}" title="ดาวน์โหลด PDF ใบกำกับภาษี"><i class="bi bi-file-earmark-pdf"></i> {{ inv.invoice_number }}</a>{% endif %}{% if not forloop.last %}, {% endif %}
+              {% empty %}<span class="text-muted">—</span>{% endfor %}
+            </td>
+            <td>
+              {% if r.status == 'NEW' %}<span class="badge bg-warning text-dark">{{ r.get_status_display }}</span>
+              {% elif r.status == 'MATCHED' %}<span class="badge bg-primary">{{ r.get_status_display }}</span>
+              {% elif r.status == 'ISSUED' %}<span class="badge bg-success">{{ r.get_status_display }}</span>
+              {% else %}<span class="badge bg-secondary">{{ r.get_status_display }}</span>{% endif %}
+            </td>
+            <td><a href="{% url urls.detail r.pk %}" class="btn btn-sm btn-outline-secondary">ดู</a></td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="9" class="text-center text-muted py-4">ไม่มีรายการ</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

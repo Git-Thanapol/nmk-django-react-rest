@@ -1,0 +1,108 @@
+{% extends 'base.html' %}
+
+{% block title %}Purchase PDF Import{% endblock %}
+{% block page_title %}นำเข้า PDF ซื้อเข้า{% endblock %}
+
+{% block content %}
+<div class="container-fluid p-0">
+
+    <div class="card rounded-xl mb-4 shadow-sm">
+        <div class="card-header bg-transparent border-secondary py-3 d-flex justify-content-between align-items-center">
+            <h5 class="mb-0 text-white"><i class="bi bi-file-earmark-pdf me-2"></i>อัพโหลดใบกำกับภาษีซื้อ (PDF)</h5>
+            {% if pending_count %}
+            <a href="{% url 'purchase_list' %}?status=PENDING_REVIEW" class="btn btn-sm btn-outline-warning">
+                <i class="bi bi-hourglass-split me-1"></i>รอการตรวจสอบ {{ pending_count }} รายการ
+            </a>
+            {% endif %}
+        </div>
+        <div class="card-body">
+            <form method="POST" enctype="multipart/form-data" id="pdfImportForm">
+                {% csrf_token %}
+                <div class="row g-3 align-items-end">
+                    <div class="col-md-4">
+                        <label class="form-label text-secondary small">นำเข้าสู่บริษัท*</label>
+                        <select name="company_id" class="form-select" required>
+                            <option value="">— เลือกบริษัท —</option>
+                            {% for c in companies %}
+                            <option value="{{ c.id }}">{{ c.name }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-md-5">
+                        <label class="form-label text-secondary small">ไฟล์ PDF (เลือกได้หลายไฟล์ ไม่เกิน {{ max_files }} ไฟล์)</label>
+                        <input type="file" name="pdf_files" class="form-control" accept="application/pdf,.pdf" multiple required>
+                    </div>
+                    <div class="col-md-3">
+                        <button type="submit" class="btn btn-brand w-100" id="pdfSubmit">
+                            <i class="bi bi-cloud-upload me-1"></i>อัพโหลดและอ่านข้อมูล
+                        </button>
+                    </div>
+                </div>
+            </form>
+            <p class="text-secondary small mt-3 mb-0">
+                ระบบใช้ AI อ่านแต่ละใบ แล้วสร้างรายการซื้อเข้าสถานะ <span class="text-warning">รอการตรวจสอบ</span>
+                (ยังไม่นับสต็อกและยังไม่เข้ารายงานภาษี) ผู้ขายที่ยังไม่มีในระบบจะถูกสร้างให้อัตโนมัติ
+                ใบที่ซ้ำกับในระบบจะถูกข้ามและแจ้งในตารางด้านล่าง
+            </p>
+        </div>
+    </div>
+
+    <div class="card rounded-xl shadow-sm">
+        <div class="card-header bg-transparent border-secondary py-3 d-flex justify-content-between align-items-center">
+            <h5 class="mb-0 text-white"><i class="bi bi-clock-history me-2"></i>ประวัติการนำเข้า</h5>
+            <a href="{% url 'purchase_pdf_import' %}" class="btn btn-sm btn-ghost text-secondary"><i class="bi bi-arrow-clockwise me-1"></i>รีเฟรช</a>
+        </div>
+        <div class="card-body p-0">
+            {% for log in import_history %}
+            <div class="border-bottom border-secondary px-4 py-3">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <div>
+                        <span class="text-white">{{ log.created_at|date:"d/m/Y H:i" }}</span>
+                        <span class="text-secondary ms-2">{{ log.filename }} · {{ log.user.username }}</span>
+                    </div>
+                    <div class="small">
+                        {% if log.status == 'PENDING' or log.status == 'PROCESSING' %}
+                        <span class="badge bg-info bg-opacity-25 text-info">กำลังอ่าน {{ log.details|length }}/{{ log.total_records }}</span>
+                        {% elif log.status == 'COMPLETED' %}
+                        <span class="badge bg-success bg-opacity-25 text-success">เสร็จ</span>
+                        {% elif log.status == 'COMPLETED_WITH_ERRORS' %}
+                        <span class="badge bg-warning bg-opacity-25 text-warning">เสร็จ (มีบางไฟล์ไม่ได้สร้าง)</span>
+                        {% else %}
+                        <span class="badge bg-danger bg-opacity-25 text-danger">ล้มเหลว</span>
+                        {% endif %}
+                        <span class="text-secondary ms-2">สร้าง {{ log.success_count }} · ข้าม/ผิดพลาด {{ log.failed_count }}</span>
+                    </div>
+                </div>
+                {% if log.details %}
+                <ul class="list-unstyled small mb-0">
+                    {% for d in log.details %}
+                    <li class="mb-1">
+                        {% if d.status == 'CREATED' %}<i class="bi bi-check-circle text-success me-1"></i>
+                        {% elif d.status == 'DUPLICATE' %}<i class="bi bi-exclamation-triangle text-warning me-1"></i>
+                        {% else %}<i class="bi bi-x-circle text-danger me-1"></i>{% endif %}
+                        <span class="text-secondary">{{ d.file }}</span> — {{ d.message }}
+                        {% if d.po_id %}<a href="{% url 'purchase_edit' d.po_id %}" class="text-info ms-1">เปิด</a>{% endif %}
+                    </li>
+                    {% endfor %}
+                </ul>
+                {% endif %}
+            </div>
+            {% empty %}
+            <p class="text-secondary text-center py-4 mb-0">ยังไม่มีประวัติการนำเข้า</p>
+            {% endfor %}
+        </div>
+    </div>
+</div>
+
+<script>
+    document.getElementById('pdfImportForm').addEventListener('submit', function () {
+        const btn = document.getElementById('pdfSubmit');
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>กำลังอัพโหลด...';
+    });
+    {% for log in import_history %}{% if log.status == 'PENDING' or log.status == 'PROCESSING' %}
+    // Auto-refresh while a batch is still being read
+    setTimeout(() => location.reload(), 10000);
+    {% endif %}{% endfor %}
+</script>
+{% endblock %}
