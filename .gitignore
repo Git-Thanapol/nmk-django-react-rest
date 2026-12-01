@@ -79,3 +79,7 @@ Bugs/*
 # Let's Encrypt state (private keys)
 docker/certbot/conf/
 docker/certbot/www/
+
+# Claude Code scratch
+scratchpad/
+.claude/settings.local.json
